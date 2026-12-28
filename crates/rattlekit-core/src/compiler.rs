@@ -30,6 +30,12 @@ pub enum Severity {
     Note,
 }
 
+/// Explicit limits on a structured producer's source location. Legacy text output
+/// has no such field and retains its editor span heuristic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalPrecision { Line, Function }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Goal {
     /// As printed, like `returns-then-x-key-clause-hit` or `loop-low-preserved`.
@@ -40,6 +46,8 @@ pub struct Goal {
     pub text: String,
     /// What the tactic said about it (its `-- ` lines), such as values that break the goal.
     pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub precision: Option<GoalPrecision>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -118,7 +126,7 @@ fn parse_goal(line: &str) -> Option<Goal> {
     let rest = line.trim_start().strip_prefix("goal ")?;
     let (name, rest) = rest.split_once(", line ")?;
     let (num, text) = rest.split_once(" : ").unwrap_or((rest.trim(), ""));
-    Some(Goal { name: name.trim().to_string(), line: num.trim().parse().ok()?, text: text.trim().to_string(), notes: Vec::new() })
+    Some(Goal { name: name.trim().to_string(), line: num.trim().parse().ok()?, text: text.trim().to_string(), notes: Vec::new(), precision: None })
 }
 
 pub fn parse(output: &str) -> Report {
@@ -291,7 +299,7 @@ found 1 error
         assert_eq!(m.file.as_deref(), Some("tests/programs/p/src/main.rt"));
         assert_eq!((m.line, m.column, m.width), (9, 1, 1));
         assert_eq!(m.goals.len(), 2);
-        assert_eq!(m.goals[0], Goal { name: "in_bounds-items".into(), line: 18, text: "mid.result < (length args.items.now)".into(), notes: vec![] });
+        assert_eq!(m.goals[0], Goal { name: "in_bounds-items".into(), line: 18, text: "mid.result < (length args.items.now)".into(), notes: vec![], precision: None });
         assert_eq!(m.goals[1].line, 16);
         assert_eq!(m.facts.len(), 3);
         assert!(m.answer.as_deref().unwrap().ends_with("search-in_bounds-items known = grind_qf"));

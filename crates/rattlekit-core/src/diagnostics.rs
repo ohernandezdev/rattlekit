@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::compiler::{Goal, Report, Severity};
+use crate::compiler::{Goal, GoalPrecision, Report, Severity};
 use crate::goals;
 
 /// A range in a file, 0-based, with columns counted in characters.
@@ -75,9 +75,10 @@ pub fn from_report(report: &Report, map_path: &dyn Fn(&str) -> PathBuf, lines: &
                 .unwrap_or(head_range);
             for goal in &msg.goals {
                 let gline0 = goal.line.saturating_sub(1);
-                let (s, e) = match lines.line(&path, gline0) {
-                    Some(text) => goals::columns(&text, &goal.name),
-                    None => (0, 1),
+                let (s, e) = match (goal.precision, lines.line(&path, gline0)) {
+                    (Some(GoalPrecision::Line | GoalPrecision::Function), Some(text)) => (0, text.chars().count().max(1)),
+                    (_, None) => (0, 1),
+                    (None, Some(text)) => goals::columns(&text, &goal.name),
                 };
                 let fname = function.as_deref().unwrap_or("?");
                 out.push(FileDiagnostic {
