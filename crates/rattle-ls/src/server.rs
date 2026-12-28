@@ -17,7 +17,7 @@ use tower_lsp::{Client, LanguageServer};
 
 use crate::check::{Ask, CrateState, Key, PackageState};
 use crate::complete;
-use crate::config::Config;
+use crate::config::{Config, Mode};
 use crate::cursor::{Cursor, Place};
 use crate::index::Index;
 use crate::process::run;
@@ -594,7 +594,12 @@ impl LanguageServer for Backend {
             (open, files, st.config.code_lens != old.code_lens, (&st.config.bazel, &st.config.bazel_args) != (&old.bazel, &old.bazel_args))
         };
         self.publish(files).await;
-        if bazel_changed {
+        let current = self.config();
+        let backend_changed = (old.proof_mode == Mode::Foundation) != (current.proof_mode == Mode::Foundation)
+            || (current.proof_mode == Mode::Foundation && old.cargo != current.cargo);
+        if backend_changed {
+            self.reset_proof_backend().await;
+        } else if bazel_changed {
             self.forget_proofs().await;
         }
         for path in open {
@@ -745,6 +750,13 @@ impl LanguageServer for Backend {
         }
         let uri = params.text_document.uri;
         let Some(path) = path_of(&uri).filter(|p| is_source(p)) else { return Ok(None) };
+        if self.config().proof_mode == Mode::Foundation {
+            // An aggregate Foundation verdict is not a per-function proof. Expose one explicit
+            // project-wide command and no per-function lenses (which would mislead).
+            if rattlekit_core::foundation::root(&path).is_none() { return Ok(None); }
+            let start = Position::new(0, 0);
+            return Ok(Some(vec![CodeLens { range: Range::new(start, start), command: Some(Command { title: "▶ check project (Foundation)".into(), command: "rattle-ls.prove".into(), arguments: Some(vec![Value::String(uri.to_string())]) }), data: None }]));
+        }
         let Some(package) = Package::of(&path) else { return Ok(None) };
         if no_proofs_here().is_some() {
             return Ok(None);

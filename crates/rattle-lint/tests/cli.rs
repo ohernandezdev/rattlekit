@@ -260,3 +260,42 @@ fn nothing_to_check_is_no_pass() {
     std::fs::write(&log, "INFO: Build completed successfully, 3 total actions\n").unwrap();
     assert_eq!(lint(&["--from-log", log.to_str().unwrap(), path]).0, 0);
 }
+
+#[test]
+fn foundation_saved_jsonl_has_diagnostics_and_requires_a_complete_run() {
+    let (code, out, err) = lint(&["--format", "json", "--rule", "unproved-goal", "--from-foundation-json", "tests/fixtures/foundation/refused.jsonl", "tests/fixtures/foundation"]);
+    assert_eq!(code, 1, "{err}");
+    let report: Value = serde_json::from_str(&out).unwrap();
+    let found = report["findings"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{out}");
+    assert_eq!(found[0]["path"], "tests/fixtures/foundation/src/lib.rt");
+    assert_eq!(found[0]["start"]["line"], 5);
+    assert_eq!(found[0]["start"]["column"], 5);
+    assert!(found[0]["message"].as_str().unwrap().contains("approximate"));
+    let (code, _, err) = lint(&["--rule", "unproved-goal", "--from-foundation-json", "tests/fixtures/foundation/proved.jsonl", "tests/fixtures/foundation"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("no per-function verdicts"));
+    assert!(err.contains("foreign contracts"));
+
+    let tmp = std::env::temp_dir().join(format!("rattlekit-incomplete-{}.jsonl", std::process::id()));
+    std::fs::write(&tmp, std::fs::read_to_string(repo().join("tests/fixtures/foundation/refused.jsonl")).unwrap().lines().next().unwrap()).unwrap();
+    let (code, _, err) = lint(&["--fail-on", "never", "--from-foundation-json", tmp.to_str().unwrap(), "tests/fixtures/foundation"]);
+    std::fs::remove_file(tmp).unwrap();
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("missing prove-finished"));
+}
+
+#[cfg(unix)]
+#[test]
+fn foundation_live_lint_runs_the_optional_command_in_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = std::env::temp_dir().join(format!("rattlekit-cargo-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let cargo = tmp.join("cargo");
+    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json' ] && [ -f Rattle.json ] || exit 3\ncat refused.jsonl\nexit 101\n").unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (code, out, err) = lint(&["--format", "json", "--rule", "unproved-goal", "--proofs", "foundation", "--cargo", cargo.to_str().unwrap(), "tests/fixtures/foundation/src"]);
+    std::fs::remove_dir_all(tmp).unwrap();
+    assert_eq!(code, 1, "{err}");
+    assert!(out.contains("returns-clause-post"), "{out}");
+}

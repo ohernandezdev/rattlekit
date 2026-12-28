@@ -21,6 +21,7 @@ pub mod compiler;
 pub mod coverage;
 pub mod diagnostics;
 pub mod goals;
+pub mod foundation;
 pub mod lexer;
 pub mod lint;
 pub mod modules;

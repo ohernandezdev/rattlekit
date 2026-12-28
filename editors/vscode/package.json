@@ -180,15 +180,23 @@
           "markdownDescription": "The Bazel or Bazelisk command that builds and proves Rattle crates.",
           "scope": "machine-overridable"
         },
+        "rattle.cargo": {
+          "type": "string",
+          "default": "cargo",
+          "markdownDescription": "The Cargo command with the Foundation cargo-rattle subcommand installed.",
+          "scope": "machine-overridable"
+        },
         "rattle.proofMode": {
           "type": "string",
           "enum": [
             "dev",
-            "build"
+            "build",
+            "foundation"
           ],
           "enumDescriptions": [
             "bazel run //pkg:name.dev: a cached trial, about 2 s for a small crate; no verdict.",
-            "bazel build //pkg:name: the full build that gives a verdict; slower."
+            "bazel build //pkg:name: the full build that gives a verdict; slower.",
+            "cargo rattle prove --message-format json: Foundation project-wide diagnostics, no per-function proved claims."
           ],
           "default": "dev",
           "markdownDescription": "How saving a file checks the crate's proofs."

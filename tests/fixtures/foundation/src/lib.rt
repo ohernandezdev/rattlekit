@@ -1,0 +1,6 @@
+#[total]
+fn example(x: u32) -> u32
+    ensures { result ≡ x }
+{
+    return 0;
+}

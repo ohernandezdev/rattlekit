@@ -62,7 +62,8 @@ The language server, `rattle-ls`, is in the extension.
 
 | Setting | Default | |
 |---|---|---|
-| `rattle.proofMode` | `dev` | `dev`: cached trial (`NAME.dev`). `build`: the full build that gives a verdict. |
+| `rattle.proofMode` | `dev` | `dev`: cached trial (`NAME.dev`). `build`: the full build. `foundation`: Foundation cargo-rattle project diagnostics. |
+| `rattle.cargo` | `cargo` | Cargo command with Foundation cargo-rattle installed. Used only in `foundation` mode. |
 | `rattle.proofOnSave` | `true` | Check proofs on save, of a `.rt` or an `.antt` file. |
 | `rattle.checkOnChange` | `true` | Unproved type check as you type. |
 | `rattle.lint` | `true` | Static lint rules on open files. |

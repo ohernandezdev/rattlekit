@@ -23,6 +23,7 @@ function settings() {
   const c = vscode.workspace.getConfiguration("rattle");
   return {
     bazel: c.get("bazel") || "bazel",
+    cargo: c.get("cargo") || "cargo",
     proofMode: c.get("proofMode") || "dev",
     proofOnSave: c.get("proofOnSave", true),
     checkOnChange: c.get("checkOnChange", true),

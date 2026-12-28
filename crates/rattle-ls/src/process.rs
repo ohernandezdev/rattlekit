@@ -25,6 +25,7 @@ pub struct Output {
     pub stdout: String,
     pub stderr: String,
     pub ok: bool,
+    pub exit_status: Option<i32>,
 }
 
 impl Output {
@@ -61,7 +62,7 @@ pub async fn run(cmd: &project::Command, niceness: u8, timeout_secs: u64) -> std
         Err(_) => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("timed out after {timeout_secs} s"))),
     };
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    Ok(Output { stdout: text(&out.stdout), stderr: text(&out.stderr), ok: out.status.success() })
+    Ok(Output { stdout: text(&out.stdout), stderr: text(&out.stderr), ok: out.status.success(), exit_status: out.status.code() })
 }
 
 /// Whether a command can be started: a path that exists, or a name on `PATH`.

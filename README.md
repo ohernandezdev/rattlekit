@@ -68,6 +68,14 @@ loop's head, `search-requires-…` → the call, `overflow_add-mid` → the expr
 and underlines the whole line when the name has no known form. See
 [`crates/rattlekit-core/src/goals.rs`](crates/rattlekit-core/src/goals.rs).
 
+### Optional Rattle Foundation backend (experimental)
+
+[Rattle Foundation's cargo-rattle](https://github.com/rattle-foundation/rattle/blob/main/stack/cargo-rattle/PROVE-JSON.md) can emit version 1 JSONL proof diagnostics. It is an independent project. Bazel remains the default. To try the Foundation backend, install its cargo-rattle subcommand and set `rattle.proofMode` to `foundation`; `rattle.cargo` selects the Cargo executable (default `cargo`). Other LSP clients can supply `{"proofMode":"foundation","cargo":"cargo"}` as initialization options.
+
+Saving a file or invoking the proof command now runs `cargo rattle prove --message-format json` in the nearest ancestor containing `Rattle.json`. The command checks the project rather than a selected function. Open goals, errors and warnings are shown in the editor; the goal's column and underline remain an estimate, explicitly labelled as approximate. Only project-relative diagnostic paths resolving inside that project are underlined. This mode does not run Bazel's check-as-you-type or claim any function is proved, even when Foundation reports a successful run. V1 does not report individual declaration coverage. A failed, truncated, malformed or unsupported-version stream is an error, never a successful check. Assumptions and other reported limits are included in the run status. The default Bazel checker and its proof guarantees are unchanged.
+
+For CI, `rattle-lint --proofs foundation PATH` runs each discovered Foundation project; optionally supply `--cargo CMD`. To examine a saved capture, use `rattle-lint --from-foundation-json goals.jsonl --module-root PATH PATH`. JSON, SARIF and human output continue to work. A check with no reliable answer exits with 2. A successful project verdict is reported as such, not as evidence for individual functions.
+
 ### What "proved" means here
 
 A function is called proved only when all of this holds; otherwise its line says why not, or offers

@@ -1,0 +1,57 @@
+//! End-to-end JSON-RPC tests with a deterministic fake cargo-rattle producer.
+#![cfg(unix)]
+mod common;
+use common::*;
+use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+#[test]
+fn foundation_project_diagnostics_never_create_per_function_proofs() {
+    let folder = std::env::temp_dir().join(format!("rattlekit-foundation-lsp-{}", std::process::id()));
+    let _clean = RemoveOnDrop(folder.clone());
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/foundation"), &folder);
+    let cargo = folder.join("cargo-mock");
+    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json' ] && [ -f Rattle.json ] || exit 3\ncat result.jsonl\nexit $(cat result.status)\n").unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(folder.join("refused.jsonl"), folder.join("result.jsonl")).unwrap();
+    std::fs::write(folder.join("result.status"), "101\n").unwrap();
+    let source = folder.join("src/lib.rt");
+    let source_uri = uri(&source);
+    let mut lsp = Lsp::start();
+    let initialized = lsp.request("initialize", json!({"processId":null,"rootUri":uri(&folder),"capabilities":{},"initializationOptions":{"proofMode":"foundation","cargo":cargo,"lint":false,"timeoutSecs":10}}));
+    assert_eq!(initialized["serverInfo"]["name"], "rattle-ls");
+    lsp.notify("initialized", json!({}));
+    lsp.open(&source_uri, &std::fs::read_to_string(&source).unwrap());
+    lsp.save(&source_uri);
+    let done = lsp.proof_done();
+    assert_eq!(done["params"]["state"], "failed", "{done}");
+    assert_eq!(done["params"]["goals"], 1);
+    let panel = lsp.wait(Duration::from_secs(10), |v| v["method"] == "rattle/goals");
+    assert_eq!(panel["params"]["functions"][0]["status"], "open");
+    let found = lsp.latest_diagnostics(&source_uri);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(range(&found[0]).0, 4);
+    assert!(found[0]["message"].as_str().unwrap().contains("approximate"));
+    let lens = lsp.request("textDocument/codeLens", json!({"textDocument":{"uri":source_uri}}));
+    assert_eq!(lens.as_array().unwrap().len(), 1);
+    assert!(lens[0]["command"]["title"].as_str().unwrap().contains("check project"));
+
+    std::fs::copy(folder.join("proved.jsonl"), folder.join("result.jsonl")).unwrap();
+    std::fs::write(folder.join("result.status"), "0\n").unwrap();
+    assert_eq!(lsp.request("rattle/prove", json!({"uri":source_uri,"function":"example"})), true);
+    let done = lsp.proof_done();
+    assert_eq!(done["params"]["state"], "partly", "{done}");
+    assert!(done["params"]["message"].as_str().unwrap().contains("individual function coverage is not available"));
+    let panel = lsp.wait(Duration::from_secs(10), |v| v["method"] == "rattle/goals");
+    assert_eq!(panel["params"]["functions"].as_array().unwrap().len(), 0);
+    assert!(lsp.latest_diagnostics(&source_uri).is_empty());
+
+    // A successful process without its terminal record is no answer (including after a good run).
+    std::fs::write(folder.join("result.jsonl"), "").unwrap();
+    lsp.save(&source_uri);
+    let done = lsp.proof_done();
+    assert_eq!(done["params"]["state"], "error", "{done}");
+    assert!(done["params"]["message"].as_str().unwrap().contains("missing prove-finished"));
+}
