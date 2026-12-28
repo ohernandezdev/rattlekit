@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rattlekit_core::compiler::{self, Severity};
-use rattlekit_core::foundation;
+use rattlekit_core::{foundation, foundation_toolchain};
 use rattlekit_core::diagnostics::{self, FileDiagnostic};
 use rattlekit_core::lint::{self, CrateFacts, RULES};
 use rattlekit_core::outline;
@@ -32,7 +32,9 @@ options:
                               goal that isn't proved: dev = `bazel run //pkg:name.dev`,
                               build = `bazel build //pkg:name` (default: none)
   --from-foundation-json FILE  read a complete Foundation JSONL proof stream
-  --cargo CMD                 the Cargo command for Foundation (default: cargo)
+  --cargo CMD                 explicit Cargo-compatible command for Foundation
+  --cargo-rattle CMD          explicit direct cargo-rattle command for Foundation
+                              (default: discover an installed cargo-rattle)
   --from-log FILE             read unproved goals from a saved compiler or Bazel log
   --module-root DIR           where the log's relative paths start (default: the module above PATH)
   --bazel CMD                 the Bazel command (default: bazel)
@@ -56,6 +58,7 @@ struct Options {
     from_log: Option<PathBuf>,
     from_foundation: Option<PathBuf>,
     cargo: String,
+    cargo_rattle: String,
     module_root: Option<PathBuf>,
     bazel: String,
     root: PathBuf,
@@ -74,7 +77,8 @@ fn parse_args() -> Result<Options, String> {
         proofs: "none".into(),
         from_log: None,
         from_foundation: None,
-        cargo: "cargo".into(),
+        cargo: String::new(),
+        cargo_rattle: String::new(),
         module_root: None,
         bazel: "bazel".into(),
         root: PathBuf::from("."),
@@ -93,6 +97,7 @@ fn parse_args() -> Result<Options, String> {
             "--proofs" => o.proofs = value("--proofs")?,
             "--from-foundation-json" => o.from_foundation = Some(value("--from-foundation-json")?.into()),
             "--cargo" => o.cargo = value("--cargo")?,
+            "--cargo-rattle" => o.cargo_rattle = value("--cargo-rattle")?,
             "--from-log" => o.from_log = Some(value("--from-log")?.into()),
             "--module-root" => o.module_root = Some(value("--module-root")?.into()),
             "--bazel" => o.bazel = value("--bazel")?,
@@ -133,6 +138,7 @@ fn parse_args() -> Result<Options, String> {
         return Err(format!("--proofs must be none, dev, build or foundation, not {}", o.proofs));
     }
     if o.from_foundation.is_some() && (o.from_log.is_some() || o.proofs != "none") { return Err("--from-foundation-json cannot be combined with --from-log or --proofs".into()); }
+    if !o.cargo.trim().is_empty() && !o.cargo_rattle.trim().is_empty() { return Err("--cargo and --cargo-rattle cannot be combined".into()); }
     if o.from_log.is_some() && o.proofs == "foundation" { return Err("--from-log cannot be combined with --proofs foundation".into()); }
     for id in o.only.iter().chain(&o.disable) {
         if lint::rule(id).is_none() {
@@ -279,9 +285,19 @@ fn main() -> ExitCode {
         let folders: std::collections::BTreeSet<_> = opts.paths.iter().chain(&files).map(|p| project::canonical(p)).filter(|p| roots.iter().any(|r| p.starts_with(r))).filter_map(|p| foundation::root(&p)).collect();
         if folders.is_empty() { unanswered.push("no Rattle.json project under these paths".into()); }
         for folder in folders {
-            let cmd = foundation::command(&folder, &opts.cargo);
+            if opts.cargo.trim().is_empty() && opts.cargo_rattle.trim().is_empty() {
+                if let Some(why) = project::no_proofs_here(std::env::consts::OS, std::env::consts::ARCH) {
+                    unanswered.push(why);
+                    break;
+                }
+            }
+            let toolchain = match foundation_toolchain::discover(&folder, &opts.cargo, &opts.cargo_rattle) {
+                Ok(found) => found,
+                Err(why) => { unanswered.push(why); continue; }
+            };
+            let cmd = toolchain.command;
             eprintln!("rattle-lint: {} (in {})", cmd.display(), folder.display());
-            match std::process::Command::new(&cmd.program).args(&cmd.args).current_dir(&cmd.cwd).output() {
+            match std::process::Command::new(&cmd.program).args(&cmd.args).current_dir(&cmd.cwd).env("PATH", toolchain.path).output() {
                 Ok(o) => {
                     if !o.stderr.is_empty() { eprintln!("{}", String::from_utf8_lossy(&o.stderr)); }
                     match std::str::from_utf8(&o.stdout) {

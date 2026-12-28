@@ -24,7 +24,10 @@ pub enum Mode {
 pub struct Config {
     /// The Bazel (or Bazelisk) command.
     pub bazel: String,
+    /// An explicit Cargo-compatible wrapper for Foundation. Empty discovers cargo-rattle.
     pub cargo: String,
+    /// An explicit direct cargo-rattle executable, instead of Cargo.
+    pub cargo_rattle: String,
     pub proof_mode: Mode,
     pub proof_on_save: bool,
     /// Run `rattle build --unproved` on a copy as you type.
@@ -49,7 +52,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             bazel: "bazel".into(),
-            cargo: "cargo".into(),
+            cargo: String::new(),
+            cargo_rattle: String::new(),
             proof_mode: Mode::Dev,
             proof_on_save: true,
             check_on_change: true,
@@ -102,5 +106,17 @@ mod tests {
         assert!(problems.contains(&"The setting `rattle.timeoutSecs` can't be -1, so its default is used: 900.".to_string()));
         assert_eq!(Config::read(&json!({})), (Config::default(), Vec::new()));
         assert_eq!(Config::read(&json!({"proofMode": "build"})).0.proof_mode, Mode::Build);
+    }
+    #[test]
+    fn foundation_setup_is_opt_in_and_explicit_command_is_preserved() {
+        let default = Config::default();
+        assert_eq!(default.proof_mode, Mode::Dev);
+        assert!(default.cargo.is_empty() && default.cargo_rattle.is_empty());
+        let (direct, problems) = Config::read(&json!({"proofMode": "foundation", "cargoRattle": "/tools/cargo-rattle"}));
+        assert!(problems.is_empty());
+        assert_eq!((direct.proof_mode, direct.cargo.as_str(), direct.cargo_rattle.as_str()), (Mode::Foundation, "", "/tools/cargo-rattle"));
+        let (wrapper, problems) = Config::read(&json!({"proofMode":"foundation", "cargo":"cargo"}));
+        assert!(problems.is_empty());
+        assert_eq!((wrapper.cargo.as_str(), wrapper.cargo_rattle.as_str()), ("cargo", ""));
     }
 }

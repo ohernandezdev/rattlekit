@@ -10,7 +10,7 @@ use rattlekit_core::bazel::{self, DevScript, Events, Target};
 use rattlekit_core::compiler::{self, Report};
 use rattlekit_core::coverage::{self, Coverage, Source};
 use rattlekit_core::diagnostics::{self, FileDiagnostic};
-use rattlekit_core::foundation;
+use rattlekit_core::{foundation, foundation_toolchain};
 use rattlekit_core::modules::{self, Conditions, Tree};
 use rattlekit_core::names;
 use rattlekit_core::outline;
@@ -20,7 +20,7 @@ use rattlekit_core::snapshot::{Record, Snapshot};
 use tower_lsp::lsp_types::{Location, MessageType, Position, Url};
 
 use crate::config::{Config, Mode};
-use crate::process::{can_run, run, Output};
+use crate::process::{can_run, run, run_with_path, Output};
 use crate::proofs::{FunctionView, GoalView, GoalsNotification, GoalsParams, Now, Results, Run, Status};
 use crate::scratch;
 use crate::server::{is_source, lsp_range, no_proofs_here, Backend, Buffers, State};
@@ -188,10 +188,23 @@ impl Backend {
             return false;
         };
         let label = format!("foundation:{}", root.display());
-        if !can_run(&config.cargo, &root) {
-            self.status("unavailable", &label, format!("Cargo command '{}' was not found; set rattle.cargo and install cargo-rattle", config.cargo), 0, 0, 0.0).await;
-            return false;
-        }
+        // Preview 4's native prover runs on x86-64 Linux. An explicit command is also
+        // allowed to be a user-configured bridge to such a machine.
+        let toolchain = if config.cargo.trim().is_empty() && config.cargo_rattle.trim().is_empty() {
+            if let Some(why) = no_proofs_here() { Err(why) }
+            else { foundation_toolchain::discover(&root, &config.cargo, &config.cargo_rattle) }
+        } else {
+            foundation_toolchain::discover(&root, &config.cargo, &config.cargo_rattle)
+        };
+        let toolchain = match toolchain {
+            Ok(toolchain) => toolchain,
+            Err(why) => {
+                self.invalidate_foundation(std::slice::from_ref(&root)).await;
+                self.status("unavailable", &label, why.clone(), 0, 0, 0.0).await;
+                if asked { self.client.show_message(MessageType::INFO, why).await; }
+                return false;
+            }
+        };
         let this = self.clone();
         let mut st = self.state.lock().unwrap();
         let ps = st.packages.entry(root.clone()).or_default();
@@ -200,17 +213,18 @@ impl Backend {
         ps.generation += 1;
         let generation = ps.generation;
         ps.running = Some(Vec::new());
-        ps.task = Some(tokio::spawn(async move { this.check_foundation(root, label, config, generation).await }));
+        ps.task = Some(tokio::spawn(async move { this.check_foundation(root, label, config, toolchain, generation).await }));
         true
     }
 
-    async fn check_foundation(&self, root: PathBuf, label: String, config: Config, generation: u64) {
-        self.status("proving", &label, "Checking Rattle.json project via Foundation (not individual functions)…".into(), 0, 0, 0.0).await;
+    async fn check_foundation(&self, root: PathBuf, label: String, config: Config, toolchain: foundation_toolchain::Toolchain, generation: u64) {
+        self.status("proving", &label, format!("Checking Rattle.json project offline via {} (not individual functions)…", toolchain.command.program), 0, 0, 0.0).await;
         let started = Instant::now();
         let key = (root.clone(), label.clone());
-        let cmd = foundation::command(&root, &config.cargo);
+        let cmd = toolchain.command;
         let before = foundation::project_snapshot(&root);
-        let out = self.run_logged(&cmd, &config).await;
+        self.log(MessageType::INFO, format!("{} (in {})", cmd.display(), cmd.cwd.display())).await;
+        let out = run_with_path(&cmd, config.niceness, config.timeout_secs, Some(&toolchain.path)).await;
         let mut result = match &out {
             Ok(o) => foundation::parse(&o.stdout).and_then(|mut r| {
                 r.check_exit(o.exit_status)?;

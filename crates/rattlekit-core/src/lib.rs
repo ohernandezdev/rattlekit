@@ -22,6 +22,7 @@ pub mod coverage;
 pub mod diagnostics;
 pub mod goals;
 pub mod foundation;
+pub mod foundation_toolchain;
 pub mod lexer;
 pub mod lint;
 pub mod modules;

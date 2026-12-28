@@ -17,7 +17,7 @@ every system, with nothing to install but this extension.
 | Highlighting, snippets, `\name` input for `→ ≡ ℕ` | ✓ | ✓ |
 | Outline, hover, go to definition, completions, signature help | ✓ | ✓ |
 | Lint: contracts that mislead, `unsafe` without a contract, foreign axioms | ✓ | ✓ |
-| Errors as you type, proofs, the Goals panel, formatting | with a Rattle checkout | through Remote SSH, WSL or an x86-64 dev container |
+| Errors as you type, proofs, the Goals panel, formatting | with a Rattle checkout or supported Foundation install (proofs only) | through Remote SSH, WSL or an x86-64 dev container |
 
 The macOS packages come once they have been tested on a Mac.
 
@@ -56,6 +56,12 @@ installed as `bazel`, on x86-64 Linux. Your `.rt` files must be in a Bazel packa
 (`tests/outside` in Rattle shows how). From another system, open that folder through Remote SSH, WSL
 or a dev container: VS Code installs the extension there too.
 
+Alternatively, use an installed Foundation Preview 4 on x86-64 Linux (no Cargo or Bazel needed):
+follow the [Foundation setup guide](https://github.com/ohernandezdev/rattlekit/blob/main/docs/foundation-setup.md),
+then use **Rattle: Configure Foundation proofs**. This mode checks the nearest Rattle.json project
+offline on save. It does not enable the Bazel-specific compiler check as you type.
+The extension only starts its language servers in trusted workspaces.
+
 The language server, `rattle-ls`, is in the extension.
 
 ## Settings
@@ -63,7 +69,8 @@ The language server, `rattle-ls`, is in the extension.
 | Setting | Default | |
 |---|---|---|
 | `rattle.proofMode` | `dev` | `dev`: cached trial (`NAME.dev`). `build`: the full build. `foundation`: Foundation cargo-rattle project diagnostics. |
-| `rattle.cargo` | `cargo` | Cargo command with Foundation cargo-rattle installed. Used only in `foundation` mode. |
+| `rattle.cargo` | | Explicit Cargo-compatible command; empty discovers cargo-rattle (unless the direct override is set). |
+| `rattle.cargoRattle` | | Explicit standalone cargo-rattle; otherwise searches installed PATH and ~/.rattle/current. Do not set both overrides. |
 | `rattle.proofOnSave` | `true` | Check proofs on save, of a `.rt` or an `.antt` file. |
 | `rattle.checkOnChange` | `true` | Unproved type check as you type. |
 | `rattle.lint` | `true` | Static lint rules on open files. |

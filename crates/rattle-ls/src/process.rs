@@ -1,5 +1,6 @@
 //! Runs a command to its end, or stops all of it.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -42,6 +43,10 @@ impl Output {
 }
 
 pub async fn run(cmd: &project::Command, niceness: u8, timeout_secs: u64) -> std::io::Result<Output> {
+    run_with_path(cmd, niceness, timeout_secs, None).await
+}
+
+pub async fn run_with_path(cmd: &project::Command, niceness: u8, timeout_secs: u64, path: Option<&OsStr>) -> std::io::Result<Output> {
     let mut c = if niceness > 0 {
         let mut c = tokio::process::Command::new("nice");
         c.arg("-n").arg(niceness.to_string()).arg(&cmd.program);
@@ -49,6 +54,7 @@ pub async fn run(cmd: &project::Command, niceness: u8, timeout_secs: u64) -> std
     } else {
         tokio::process::Command::new(&cmd.program)
     };
+    if let Some(path) = path { c.env("PATH", path); }
     c.args(&cmd.args).current_dir(&cmd.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
     c.process_group(0);
