@@ -324,6 +324,13 @@ impl Backend {
     /// previous outcome on an observed change rather than attempting to remap old diagnostics.
     /// Abort a running check too: even an edit that is undone could change what it read.
     pub async fn invalidate_foundation(&self, changed: &[PathBuf]) {
+        self.invalidate_foundation_matching(changed, None).await;
+    }
+
+    /// The polling fallback must not withdraw a more recent run that started
+    /// after we took the off-lock disk snapshot. The generation guard is tested
+    /// under the same lock as the invalidation.
+    async fn invalidate_foundation_matching(&self, changed: &[PathBuf], expected: Option<&HashMap<PathBuf, u64>>) {
         let (keys, files) = {
             let mut st = self.state.lock().unwrap();
             if st.config.proof_mode != Mode::Foundation { return; }
@@ -332,8 +339,21 @@ impl Backend {
             let roots: Vec<PathBuf> = st.packages.keys().filter(|root| changed.iter().any(|f| f.starts_with(root))).cloned().collect();
             for root in roots {
                 let key = (root.clone(), format!("foundation:{}", root.display()));
-                let running = st.packages.get(&root).is_some_and(|ps| ps.running.is_some());
+                let package = &st.packages[&root];
+                let running = package.running.is_some();
                 let prior = st.crates.get(&key).and_then(|cs| cs.outcome.as_ref()).is_some_and(|o| o.state != "changed");
+                if let Some(expected) = expected {
+                    if running || expected.get(&root) != Some(&package.generation) { continue; }
+                } else {
+                    // cargo-rattle may generate or update its lockfile during a
+                    // run. On that event alone, wait for the before/after
+                    // snapshot check rather than abort the process that wrote it.
+                    // A truly changed settled snapshot is still invalidated by
+                    // either a watcher or the polling fallback.
+                    let lock_only = changed.iter().filter(|f| f.starts_with(&root)).all(|f|
+                        f.file_name().is_some_and(|name| name == "Rattle.lock"));
+                    if lock_only && (running || st.crates.get(&key).is_none_or(|cs| cs.foundation_snapshot.is_none())) { continue; }
+                }
                 if !running && !prior { continue; }
                 let ps = st.packages.get_mut(&root).unwrap();
                 ps.generation += 1;
@@ -821,11 +841,35 @@ impl Backend {
         }
     }
 
+    /// Clients need not support watched-file notifications. Compare only settled
+    /// Foundation snapshots, off the state lock and off the async executor.
+    async fn poll_foundation_snapshots(&self) {
+        let snapshots = {
+            let st = self.state.lock().unwrap();
+            if st.config.proof_mode != Mode::Foundation { return; }
+            st.crates.iter().filter_map(|(key, cs)| {
+                let ps = st.packages.get(&key.0)?;
+                if ps.running.is_some() { return None; }
+                Some((key.0.clone(), ps.generation, cs.foundation_snapshot.clone()?))
+            }).collect::<Vec<_>>()
+        };
+        if snapshots.is_empty() { return; }
+        let Ok(changed) = tokio::task::spawn_blocking(move || {
+            snapshots.into_iter().filter_map(|(root, generation, snapshot)| {
+                (Some(snapshot) != foundation::project_snapshot(&root)).then_some((root, generation))
+            }).collect::<HashMap<_, _>>()
+        }).await else { return; };
+        if changed.is_empty() { return; }
+        let roots = changed.keys().cloned().collect::<Vec<_>>();
+        self.invalidate_foundation_matching(&roots, Some(&changed)).await;
+    }
+
     /// Looks every few seconds whether another program changed what a proof rests on, such as `git`
     /// in a folder that the client doesn't watch.
     pub async fn keep_looking(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
+            self.poll_foundation_snapshots().await;
             let has_proofs = self.state.lock().unwrap().crates.values().any(|cs| cs.told > 0);
             if has_proofs {
                 self.retell(None).await;

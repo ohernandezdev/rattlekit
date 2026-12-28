@@ -547,7 +547,7 @@ impl LanguageServer for Backend {
         tokio::spawn(self.clone().keep_looking());
         if watches {
             // Another program can change what a proof rests on, such as `git checkout`.
-            let globs = ["**/*.{rt,rs,antt,bzl}", "**/{BUILD,BUILD.bazel,MODULE.bazel,.bazelrc,Rattle.json,Cargo.toml,Cargo.lock}"];
+            let globs = ["**/*.{rt,rs,antt,bzl}", "**/{BUILD,BUILD.bazel,MODULE.bazel,.bazelrc,Rattle.json,Rattle.lock,Cargo.toml,Cargo.lock}"];
             let watchers = globs.map(|g| FileSystemWatcher { glob_pattern: GlobPattern::String(g.into()), kind: None }).to_vec();
             let options = serde_json::to_value(DidChangeWatchedFilesRegistrationOptions { watchers }).ok();
             let wanted = Registration { id: "rattle-files".into(), method: "workspace/didChangeWatchedFiles".into(), register_options: options };

@@ -245,7 +245,7 @@ pub fn project_snapshot(root: &Path) -> Option<crate::snapshot::Snapshot> {
 pub fn parse(stdout: &str) -> Result<Run, String> {
     let mut groups = BTreeMap::<(String, String, String, u32, u32), Message>::new();
     let mut messages = Vec::new();
-    let (mut goals, mut errors, mut ids) = (0, 0, 0);
+    let (mut goals, mut errors, mut ids, mut legacy_warnings) = (0, 0, 0, 0);
     let mut finished = None;
     for (i, line) in stdout.lines().enumerate() {
         if line.trim().is_empty() { continue; }
@@ -293,6 +293,7 @@ pub fn parse(stdout: &str) -> Result<Run, String> {
                 m.goals.push(Goal { name: g.name, line: if precision == Some(GoalPrecision::Function) { g.declaration_at.line } else { g.line }, text: g.message, notes, precision });
             }
             "error" => {
+                let legacy = v.get("exact_to").is_none();
                 let located_precision = match v.get("exact_to") {
                     None => true, // Preview 4's original stream
                     Some(Value::String(s)) if s == "column" => true,
@@ -304,6 +305,7 @@ pub fn parse(stdout: &str) -> Result<Run, String> {
                 ids += 1;
                 let severity = match e.severity.as_str() { "error" => Severity::Error, "warning" => Severity::Warning, _ => return Err(bad("unknown error severity")) };
                 if severity == Severity::Error { errors += 1; }
+                else if legacy { legacy_warnings += 1; }
                 let located = located_precision && e.line.is_some_and(|x| x > 0) && e.column.is_some_and(|x| x > 0);
                 messages.push(Message { severity, message: e.message, file: if located { e.file } else { None }, line: e.line.unwrap_or(0), column: e.column.unwrap_or(0), width: 1, function: None, goals: Vec::new(), facts: Vec::new(), answer: None, notes: Vec::new() });
             }
@@ -312,7 +314,14 @@ pub fn parse(stdout: &str) -> Result<Run, String> {
         }
     }
     let end = finished.ok_or("Foundation JSONL is missing prove-finished (incomplete proof run)")?;
-    if (end.goals, end.errors) != (goals, errors) { return Err("Foundation JSONL diagnostic counts disagree with prove-finished".into()); }
+    // The original Preview 4 producer counted every error-shaped record in
+    // prove-finished.errors, including warnings. New exact_to records follow the
+    // documented severity-only count. Missing exact_to is ambiguous in v1, so
+    // permit the legacy warning contribution without relaxing true error counts.
+    // Diagnostic IDs, independently of this count, still cover every record.
+    if end.goals != goals || end.errors < errors || end.errors > errors + legacy_warnings {
+        return Err("Foundation JSONL diagnostic counts disagree with prove-finished".into());
+    }
     messages.extend(groups.into_values());
     let incomplete_errors = match (end.errors_found, end.errors_listed) {
         (None, None) => false,
@@ -447,10 +456,29 @@ mod tests {
         assert_eq!(old.errors, 0);
         assert!(old.checked.is_none());
         assert_eq!(old.report.messages[0].column, 3);
+        let mut legacy_end = old_end.clone();
+        legacy_end["errors"] = json!(1);
+        let legacy = parse(&format!("{old_warning}\n{legacy_end}")).unwrap();
+        assert_eq!(legacy.verdict, Verdict::Proved);
+        assert_eq!(legacy.errors, 0, "wire warning counts are not true errors");
+        legacy_end["errors"] = json!(2);
+        assert!(parse(&format!("{old_warning}\n{legacy_end}")).is_err());
         let mut column_warning = warning;
         column_warning["exact_to"] = json!("column");
         let column = parse(&format!("{column_warning}\n{end}")).unwrap();
         assert_eq!(column.report.messages[0].file.as_deref(), Some("src/lib.rt"));
+        let mut contradictory = end.clone();
+        contradictory["errors"] = json!(1);
+        assert!(parse(&format!("{column_warning}\n{contradictory}")).is_err());
+        let mut real_error = column_warning.clone();
+        real_error["severity"] = json!("error");
+        assert!(parse(&format!("{real_error}\n{contradictory}")).is_err(), "proved with a real error must be rejected");
+        // Mixed streams may count legacy warnings only, never exact_to warnings.
+        let mut second_warning = column_warning;
+        second_warning["id"] = json!(1);
+        assert!(parse(&format!("{old_warning}\n{second_warning}\n{contradictory}")).is_ok());
+        contradictory["errors"] = json!(2);
+        assert!(parse(&format!("{old_warning}\n{second_warning}\n{contradictory}")).is_err());
         let exact = REFUSED.replace("\"status\":\"refused\"", "\"status\":\"refused\",\"exact_to\":\"function\"");
         let run = parse(&exact).unwrap();
         assert_eq!(run.report.messages[0].goals[0].line, run.report.messages[0].line);
