@@ -13,7 +13,7 @@ fn foundation_project_diagnostics_never_create_per_function_proofs() {
     let _clean = RemoveOnDrop(folder.clone());
     copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/foundation"), &folder);
     let cargo = folder.join("cargo-mock");
-    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json' ] && [ -f Rattle.json ] || exit 3\nif [ -f slow ]; then sleep 1; fi\ncat result.jsonl\nexit $(cat result.status)\n").unwrap();
+    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json --offline' ] && [ -f Rattle.json ] || exit 3\nif [ -f slow ]; then sleep 1; fi\ncat result.jsonl\nexit $(cat result.status)\n").unwrap();
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::copy(folder.join("refused.jsonl"), folder.join("result.jsonl")).unwrap();
     std::fs::write(folder.join("result.status"), "101\n").unwrap();

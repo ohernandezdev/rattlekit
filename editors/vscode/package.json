@@ -41,6 +41,12 @@
   "activationEvents": [
     "workspaceContains:**/*.rt"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Rattle starts local language servers and can execute a compiler or prover on workspace files. Trust the folder first."
+    }
+  },
   "main": "./out/extension.js",
   "contributes": {
     "languages": [
@@ -108,6 +114,11 @@
         "title": "Prove this function",
         "category": "Rattle",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "rattle.setupFoundation",
+        "title": "Configure Foundation proofs",
+        "category": "Rattle"
       },
       {
         "command": "rattle.restartServer",
@@ -182,8 +193,14 @@
         },
         "rattle.cargo": {
           "type": "string",
-          "default": "cargo",
-          "markdownDescription": "The Cargo command with the Foundation cargo-rattle subcommand installed.",
+          "default": "",
+          "markdownDescription": "Explicit Cargo-compatible command for Foundation (e.g. `cargo`). Empty discovers standalone cargo-rattle unless rattle.cargoRattle is configured. Do not set both command overrides.",
+          "scope": "machine-overridable"
+        },
+        "rattle.cargoRattle": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Explicit direct cargo-rattle executable. Empty discovers cargo-rattle on the installed PATH or in ~/.rattle/current. Proofs run offline. Do not set both command overrides.",
           "scope": "machine-overridable"
         },
         "rattle.proofMode": {
@@ -629,7 +646,7 @@
   "scripts": {
     "sync": "node scripts/sync.js",
     "build": "node scripts/sync.js && esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js --minify",
-    "test": "node scripts/sync.js && node --test test/",
+    "test": "node scripts/sync.js && node --test",
     "vscode:prepublish": "npm run build",
     "package": "vsce package"
   },

@@ -5,6 +5,7 @@ const vscode = require("vscode");
 const { LanguageClient, TransportKind, State, RevealOutputChannelOn, ErrorAction, CloseAction } = require("vscode-languageclient/node");
 const { GoalsPanel } = require("./goals");
 const { onPath, bundledServer } = require("./find");
+const { setupFoundation } = require("./setup");
 
 /** @type {LanguageClient | undefined} */
 let rattleClient;
@@ -23,7 +24,8 @@ function settings() {
   const c = vscode.workspace.getConfiguration("rattle");
   return {
     bazel: c.get("bazel") || "bazel",
-    cargo: c.get("cargo") || "cargo",
+    cargo: c.get("cargo") || "",
+    cargoRattle: c.get("cargoRattle") || "",
     proofMode: c.get("proofMode") || "dev",
     proofOnSave: c.get("proofOnSave", true),
     checkOnChange: c.get("checkOnChange", true),
@@ -172,7 +174,7 @@ async function startRattle(context) {
   await client.start();
   trouble.started();
   status.text = "$(circle-outline) Rattle";
-  status.tooltip = "rattle-ls is running. Save a .rt file to check its proofs.";
+  status.tooltip = "rattle-ls is running. Save a .rt file to check its proofs. To use Foundation without Bazel, run Rattle: Configure Foundation proofs.";
   status.show();
 }
 
@@ -266,6 +268,9 @@ async function putSign(editor, line, character, typed, text) {
 }
 
 async function activate(context) {
+  // Compiler commands can execute code and may write project output. VS Code's static
+  // grammar/snippets don't need activation. Do not start either process in an untrusted folder.
+  if (!vscode.workspace.isTrusted) return;
   output = vscode.window.createOutputChannel("Rattle");
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = "rattle.showOutput";
@@ -295,6 +300,7 @@ async function activate(context) {
       const selection = new vscode.Range(start.line, start.character, end.line, end.character);
       await vscode.window.showTextDocument(vscode.Uri.parse(location.uri), { selection, preserveFocus: false });
     }),
+    vscode.commands.registerCommand("rattle.setupFoundation", () => setupFoundation(vscode)),
     vscode.commands.registerCommand("rattle.restartServer", async () => {
       await stop();
       toldOfServer = false;

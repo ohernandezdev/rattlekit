@@ -292,7 +292,7 @@ fn foundation_live_lint_runs_the_optional_command_in_project() {
     let tmp = std::env::temp_dir().join(format!("rattlekit-cargo-cli-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let cargo = tmp.join("cargo");
-    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json' ] && [ -f Rattle.json ] || exit 3\ncat refused.jsonl\nexit 101\n").unwrap();
+    std::fs::write(&cargo, "#!/bin/sh\n[ \"$*\" = 'rattle prove --message-format json --offline' ] && [ -f Rattle.json ] || exit 3\ncat refused.jsonl\nexit 101\n").unwrap();
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o700)).unwrap();
     let (code, out, err) = lint(&["--format", "json", "--rule", "unproved-goal", "--proofs", "foundation", "--cargo", cargo.to_str().unwrap(), "tests/fixtures/foundation/src"]);
     std::fs::remove_dir_all(tmp).unwrap();

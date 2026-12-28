@@ -12,7 +12,7 @@ pub fn root(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn command(root: &Path, cargo: &str) -> Command {
-    Command { program: cargo.into(), args: ["rattle", "prove", "--message-format", "json"].map(String::from).to_vec(), cwd: root.into() }
+    Command { program: cargo.into(), args: ["rattle", "prove", "--message-format", "json", "--offline"].map(String::from).to_vec(), cwd: root.into() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

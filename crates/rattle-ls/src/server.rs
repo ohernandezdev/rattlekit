@@ -598,7 +598,7 @@ impl LanguageServer for Backend {
         self.publish(files).await;
         let current = self.config();
         let backend_changed = (old.proof_mode == Mode::Foundation) != (current.proof_mode == Mode::Foundation)
-            || (current.proof_mode == Mode::Foundation && old.cargo != current.cargo);
+            || (current.proof_mode == Mode::Foundation && (old.cargo != current.cargo || old.cargo_rattle != current.cargo_rattle));
         if backend_changed {
             self.reset_proof_backend().await;
         } else if bazel_changed {
