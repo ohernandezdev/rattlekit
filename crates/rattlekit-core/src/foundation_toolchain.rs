@@ -24,6 +24,16 @@ fn beneath(path: &Path, root: &Path) -> bool {
     path.starts_with(root) || path.canonicalize().is_ok_and(|p| p.starts_with(root))
 }
 
+/// Windows native programs commonly omit .exe in a user's explicit command setting. Search
+/// that extension without expanding PATHEXT or silently choosing a .cmd/.bat script instead.
+fn command_names(name: &str, windows: bool) -> Vec<String> {
+    if windows && Path::new(name).extension().is_none() {
+        vec![format!("{name}.exe"), name.into()]
+    } else {
+        vec![name.into()]
+    }
+}
+
 fn locate(root: &Path, cargo: &str, cargo_rattle: &str, path: Option<&OsStr>, home: Option<&Path>) -> Result<Toolchain, String> {
     let root = root.canonicalize().map_err(|e| format!("Cannot locate Foundation project {}: {e}", root.display()))?;
     // Relative or empty PATH entries could resolve into the working directory when the prover
@@ -39,7 +49,9 @@ fn locate(root: &Path, cargo: &str, cargo_rattle: &str, path: Option<&OsStr>, ho
         (true, true) => None,
     };
     let find = |name: &str, dirs: &[PathBuf]| -> Option<PathBuf> {
-        dirs.iter().map(|dir| dir.join(name)).find(|p| executable(p) && !beneath(p, &root))
+        let names = command_names(name, cfg!(windows));
+        dirs.iter().flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+            .find(|p| executable(p) && !beneath(p, &root))
     };
     let (program, via_cargo) = if let Some((name, via_cargo)) = explicit {
         let path = Path::new(name);
@@ -84,6 +96,15 @@ fn executable(path: &Path) -> bool {
         meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))] { true }
+}
+
+#[cfg(test)]
+#[test]
+fn windows_command_name_tries_exe_without_pathextextensions() {
+    assert_eq!(command_names("cargo", true), ["cargo.exe", "cargo"]);
+    assert_eq!(command_names("cargo-rattle.exe", true), ["cargo-rattle.exe"]);
+    assert_eq!(command_names("explicit.cmd", true), ["explicit.cmd"]);
+    assert_eq!(command_names("cargo", false), ["cargo"]);
 }
 
 #[cfg(all(test, unix))]
