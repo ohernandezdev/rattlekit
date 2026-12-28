@@ -68,3 +68,46 @@ python scripts/ci/package-windows.py --target x86_64-pc-windows-msvc --bin-dir t
 For native ARM64, substitute `arm64` and `aarch64-pc-windows-msvc` in the
 corresponding paths. The packager rejects non-Windows execution and a nonempty
 output directory.
+
+## One-shot 0.3.0 GitHub release (personal repository only)
+
+The two `release-030-*.yml` workflows are intentionally branch-scoped release
+automation rather than a recurring publisher. Keep them on the temporary
+release automation branch, not in the runtime release tree. They operate only
+on `ohernandezdev/rattlekit`.
+
+1. Push the automation commit to `release/0.3.0-linux-artifacts`. This is a
+   read-only workflow building the exact candidate commit/tree, with pinned
+   toolchains, real Linux x64 editing/Preview 4 smoke, and all four Linux/Alpine
+   VSIX plus the two static musl archives. No tag or release is created.
+2. Inspect the successful run and its downloadable artifact, including the
+   artifact API digest and the internal build receipt. Check that the selected
+   main commit has exactly the candidate source tree. Only then create
+   `release/0.3.0-publish` from the automation commit with the additional file
+   `scripts/ci/release-030-plan.json`:
+
+   ```json
+   {
+     "linux_artifact_id": 123,
+     "linux_digest": "64-lowercase-hex-digits-from-successful-artifact",
+     "linux_run_id": 456,
+     "main_commit": "40-lowercase-hex-digits-of-verified-main-commit"
+   }
+   ```
+
+   Use actual values, not the example placeholders. The verification job uses
+   read-only access to the exact successful Linux and pinned native Windows
+   Actions artifact IDs, checks outer ZIP digests, exact contents, source
+   receipts and inner checksums, and reruns the binary and VSIX validators.
+   It assembles the ten release files and a combined SHA256SUMS.
+3. Only the dependent publication job has repository contents-write access.
+   It rechecks the verified bundle digest, main commit/tree, and absence of an
+   existing v0.3.0 tag/release. It uploads assets to a draft, verifies all asset
+   sizes and hashes through GitHub, then publishes and checks the resulting
+   tag. Failures never overwrite an existing draft or release; inspect any
+   partial draft manually before considering further action.
+
+No workflow accepts SDK licenses, uses personal credentials, signs assets, or
+publishes to the Visual Studio Marketplace/Open VSX. Those registries require a
+separate authorized publication path. No Windows native proof execution or
+Linux ARM64 runtime test is claimed.

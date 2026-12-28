@@ -1,0 +1,84 @@
+name: rattlekit 0.3.0 Linux artifact gate
+on:
+  push:
+    branches: ['release/0.3.0-linux-artifacts']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'ohernandezdev/rattlekit' && github.ref == 'refs/heads/release/0.3.0-linux-artifacts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: '0.3.0'
+      SOURCE_COMMIT: ffd95b3213d49a76cb8661b7eaff49f255847607
+      SOURCE_TREE: 3b74e3f9c8ece0f3597456583dd23eaefddc1799
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ffd95b3213d49a76cb8661b7eaff49f255847607
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+      - name: Build exact candidate and check actual packaged Linux proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 automation/scripts/ci/test_release_030.py
+          cd source
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          rustup toolchain install 1.101.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.101.0
+          rustup target add x86_64-unknown-linux-musl
+          cargo test --locked --workspace
+
+          # Cross-link ARM64 with the exact two already-audited public wheels.
+          mkdir -p "$RUNNER_TEMP/rattle-tools/bin"
+          cat > "$RUNNER_TEMP/rattle-tools/requirements.txt" <<'REQ'
+          cargo-zigbuild==0.25.1 --hash=sha256:629980ec64a07528b21e0493efe88780fe7faec40a473e25fcbfcff65261b76d
+          ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa74524b54
+          REQ
+          python3 -m pip install --require-hashes --only-binary=:all: --no-deps \
+            --target "$RUNNER_TEMP/rattle-tools/site" -r "$RUNNER_TEMP/rattle-tools/requirements.txt"
+          # The candidate build-all.sh calls uvx. Use only these verified wheels,
+          # avoiding an unconstrained resolution of a newer Zig dependency.
+          cat > "$RUNNER_TEMP/rattle-tools/bin/uvx" <<'SH'
+          #!/bin/sh
+          set -eu
+          [ "$1" = --from ] && [ "$2" = cargo-zigbuild==0.25.1 ] &&
+            [ "$3" = --with ] && [ "$4" = ziglang ] &&
+            [ "$5" = cargo-zigbuild ] || exit 99
+          shift 5
+          site="$RUNNER_TEMP/rattle-tools/site"
+          export PYTHONPATH="$site"
+          export PATH="$site/ziglang:$site/bin:$PATH"
+          exec "$site/bin/cargo-zigbuild" "$@"
+          SH
+          # The wheel installs its executable under site/bin.
+          chmod +x "$RUNNER_TEMP/rattle-tools/bin/uvx"
+          export PATH="$RUNNER_TEMP/rattle-tools/bin:$PATH"
+          NATIVE_MUSL=1 JOBS=4 scripts/build-all.sh linux-x64 alpine-x64 linux-arm64 alpine-arm64
+          mkdir -p "$RUNNER_TEMP/rattle-linux-qa"
+          tar xzf dist/rattlekit-0.3.0-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP/rattle-linux-qa"
+          bin="$RUNNER_TEMP/rattle-linux-qa/rattlekit-0.3.0-x86_64-unknown-linux-musl"
+          scripts/ci/install-foundation-preview4.sh "$RUNNER_TEMP/rattle-preview4"
+          python3 scripts/ci/native-editing-smoke.py --bin-dir "$bin" --version "$VERSION"
+          python3 scripts/ci/foundation-preview4-smoke.py --kit "$RUNNER_TEMP/rattle-preview4" \
+            --cargo "$(rustup which cargo)" --bin-dir "$bin"
+          python3 ../automation/scripts/ci/release-030.py linux-receipt dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rattlekit-0.3.0-linux-verified
+          path: source/dist/
+          if-no-files-found: error
+          retention-days: 7

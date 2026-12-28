@@ -1,0 +1,187 @@
+name: rattlekit 0.3.0 one-shot release
+on:
+  push:
+    branches: ['release/0.3.0-publish']
+permissions:
+  contents: read
+concurrency:
+  group: rattlekit-0.3.0-publish
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'ohernandezdev/rattlekit' && github.ref == 'refs/heads/release/0.3.0-publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
+      main_commit: ${{ steps.verify.outputs.main_commit }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ffd95b3213d49a76cb8661b7eaff49f255847607
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Fetch exact successful-run artifact ZIPs (read-only)
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          plan=automation/scripts/ci/release-030-plan.json
+          jq -e 'keys == ["linux_artifact_id","linux_digest","linux_run_id","main_commit"] and
+            (.main_commit | type == "string" and test("^[0-9a-f]{40}$")) and
+            (.linux_digest | type == "string" and test("^[0-9a-f]{64}$")) and
+            (.linux_run_id | type == "number" and . > 0 and floor == .) and
+            (.linux_artifact_id | type == "number" and . > 0 and floor == .)' "$plan" >/dev/null
+          main_commit=$(jq -r .main_commit "$plan")
+          linux_run=$(jq -r .linux_run_id "$plan")
+          linux_id=$(jq -r .linux_artifact_id "$plan")
+          linux_digest=$(jq -r .linux_digest "$plan")
+          repo=ohernandezdev/rattlekit
+          tree=3b74e3f9c8ece0f3597456583dd23eaefddc1799
+          test "$(git -C source rev-parse HEAD^{tree})" = "$tree"
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$main_commit"
+          test "$(gh api "repos/$repo/git/commits/$main_commit" --jq .tree.sha)" = "$tree"
+
+          check_artifact() {
+            local run="$1" id="$2" digest="$3" out="$4"
+            gh api "repos/$repo/actions/artifacts/$id" |
+              jq -e --argjson run "$run" --arg digest "sha256:$digest" \
+                '.workflow_run.id == $run and .expired == false and .digest == $digest' > /dev/null
+            gh api "repos/$repo/actions/artifacts/$id/zip" > "$out"
+            echo "$digest  $out" | sha256sum -c -
+          }
+          gh api "repos/$repo/actions/runs/$linux_run" |
+            jq -e '.conclusion == "success" and .head_branch == "release/0.3.0-linux-artifacts" and
+              .path == ".github/workflows/release-030-linux.yml"' >/dev/null
+          gh api "repos/$repo/actions/runs/52377499099" |
+            jq -e '.conclusion == "success" and .path == ".github/workflows/windows-artifacts.yml"' >/dev/null
+          check_artifact "$linux_run" "$linux_id" "$linux_digest" "$RUNNER_TEMP/linux.zip"
+          check_artifact 52377499099 18085770556 b94229763c5269b0e257e537cac25e0d1aa042fff8d397e7011f9302dfd372f2 "$RUNNER_TEMP/windows-x64.zip"
+          check_artifact 52377499099 18085441270 58e2c425e0b43e0446351d5435c42c8aadb10fc23756189907527f186358121d "$RUNNER_TEMP/windows-arm64.zip"
+          echo "main_commit=$main_commit" >> "$GITHUB_OUTPUT"
+      - name: Validate receipts, archives, native binaries, VSIX, and licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 automation/scripts/ci/release-030.py assemble \
+            --linux "$RUNNER_TEMP/linux.zip" \
+            --linux-digest "$(jq -r .linux_digest automation/scripts/ci/release-030-plan.json)" \
+            --windows-x64 "$RUNNER_TEMP/windows-x64.zip" --windows-arm64 "$RUNNER_TEMP/windows-arm64.zip" \
+            --source source --output "$RUNNER_TEMP/verified-release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: bundle
+        with:
+          name: rattlekit-0.3.0-verified-release
+          path: ${{ runner.temp }}/verified-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: github.repository == 'ohernandezdev/rattlekit' && github.ref == 'refs/heads/release/0.3.0-publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # No checkout or third-party action with release-write permission.
+      - name: Create immutable release after independent artifact validation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_COMMIT: ${{ needs.verify.outputs.main_commit }}
+          VERIFIED_ID: ${{ needs.verify.outputs.artifact_id }}
+          VERIFIED_DIGEST: ${{ needs.verify.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          repo=ohernandezdev/rattlekit
+          tag=v0.3.0
+          tree=3b74e3f9c8ece0f3597456583dd23eaefddc1799
+          [[ "$MAIN_COMMIT" =~ ^[0-9a-f]{40}$ && "$VERIFIED_ID" =~ ^[0-9]+$ && "$VERIFIED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$MAIN_COMMIT"
+          test "$(gh api "repos/$repo/git/commits/$MAIN_COMMIT" --jq .tree.sha)" = "$tree"
+          gh api "repos/$repo/actions/artifacts/$VERIFIED_ID" |
+            jq -e --argjson run "$GITHUB_RUN_ID" --arg digest "sha256:$VERIFIED_DIGEST" \
+              '.workflow_run.id == $run and .expired == false and .digest == $digest' >/dev/null
+          gh api "repos/$repo/actions/artifacts/$VERIFIED_ID/zip" > release.zip
+          echo "$VERIFIED_DIGEST  release.zip" | sha256sum -c -
+          mkdir assets
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import zipfile
+          expected = {
+              *(f"rattle-language-support-{p}-0.3.0.vsix" for p in
+                ("linux-x64", "linux-arm64", "alpine-x64", "alpine-arm64", "win32-x64", "win32-arm64")),
+              *(f"rattlekit-0.3.0-{t}.tar.gz" for t in
+                ("aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl")),
+              *(f"rattlekit-0.3.0-{t}.zip" for t in ("aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc")),
+              "SHA256SUMS",
+          }
+          with zipfile.ZipFile("release.zip") as z:
+              assert len(z.namelist()) == len(expected) and set(z.namelist()) == expected
+              assert sum(i.file_size for i in z.infolist()) < 128 << 20
+              for name in expected:
+                  pathlib.Path("assets", name).write_bytes(z.read(name))
+          sums = "".join(f"{hashlib.sha256(pathlib.Path('assets', n).read_bytes()).hexdigest()}  {n}\n"
+                         for n in sorted(expected - {"SHA256SUMS"}))
+          assert pathlib.Path("assets/SHA256SUMS").read_text() == sums
+          PY
+
+          # Check for an existing tag OR release, including a partial/draft one.
+          # Listing errors fail closed. Never update, force, overwrite or delete.
+          gh api "repos/$repo/git/matching-refs/tags/$tag" |
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' >/dev/null
+          gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
+            jq -e --arg tag "$tag" 'flatten | all(.[]; .tag_name != $tag)' >/dev/null
+          cat > notes.md <<'NOTES'
+          ## Rattlekit 0.3.0
+
+          Optional Foundation Preview 4 backend (original Bazel backend remains the default),
+          installed toolchain discovery, project proof status, coverage and diagnostic safeguards.
+
+          - Linux x64 and ARM64, including Alpine: native static editing tools and VSIX.
+          - Windows x64 and ARM64: native editing tools and VSIX.
+          - Actual Foundation Preview 4 proof, refusal and truncated-output checks passed on Linux x64.
+          - Windows native editing smoke passed; Foundation's native prover remains unsupported there.
+          - Linux ARM64 was cross-compiled; runtime not tested.
+
+          Verify downloaded files against the attached SHA256SUMS.
+          NOTES
+          # Create a private draft first. No public release until all uploads are present.
+          gh release create "$tag" --repo "$repo" --target "$MAIN_COMMIT" --draft \
+            --title "rattlekit 0.3.0" --notes-file notes.md assets/*
+          gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
+            jq -e --arg tag "$tag" '[flatten[] | select(.tag_name == $tag)] |
+              if length == 1 and .[0].draft then .[0] else error("Expected one new draft") end' > draft.json
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          draft = json.loads(pathlib.Path("draft.json").read_text())
+          assert draft["target_commitish"] == os.environ["MAIN_COMMIT"]
+          local = {p.name: (p.stat().st_size, "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest())
+                   for p in pathlib.Path("assets").iterdir()}
+          actual = {a["name"]: (a["size"], a["digest"]) for a in draft["assets"]}
+          assert len(draft["assets"]) == len(actual) and actual == local, "draft asset mismatch"
+          assert all(a["state"] == "uploaded" for a in draft["assets"])
+          PY
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$MAIN_COMMIT"
+          gh release edit "$tag" --repo "$repo" --draft=false
+          gh api "repos/$repo/releases/tags/$tag" | jq -e '.draft == false and .tag_name == "v0.3.0" and (.assets | length == 11)' >/dev/null
+          gh api "repos/$repo/git/ref/tags/$tag" | jq -e --arg sha "$MAIN_COMMIT" '.object.type == "commit" and .object.sha == $sha' >/dev/null
