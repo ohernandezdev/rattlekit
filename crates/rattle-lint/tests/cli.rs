@@ -91,23 +91,28 @@ fn goals_from_a_saved_log() {
     std::fs::create_dir_all(&src).unwrap();
     let main = std::fs::read_to_string(repo().join("tests/fixtures/sorted_search/src/main.rt")).unwrap();
     std::fs::write(src.join("main.rt"), main.replace("return Some(mid);", "return Some(low);")).unwrap();
-    let (code, out, err) = lint(&[
-        "--format", "json",
-        "--from-log", "tests/fixtures/logs/wrong_index.log",
-        "--module-root", tmp.to_str().unwrap(),
-        "--root", tmp.to_str().unwrap(),
-        tmp.to_str().unwrap(),
-    ]);
+    // Exercise differing spellings of the same existing root. On Windows TEMP may
+    // use an 8.3 name, while canonicalize returns its long form.
+    let alias = tmp.join("..").join(tmp.file_name().unwrap());
+    for module in [&tmp, &alias] {
+        let (code, out, err) = lint(&[
+            "--format", "json",
+            "--from-log", "tests/fixtures/logs/wrong_index.log",
+            "--module-root", module.to_str().unwrap(),
+            "--root", tmp.to_str().unwrap(),
+            tmp.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 1, "{err}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let goals: Vec<_> = v["findings"].as_array().unwrap().iter().filter(|f| f["rule"] == "unproved-goal").collect();
+        assert_eq!(goals.len(), 1, "{out}");
+        let g = goals[0];
+        assert_eq!(g["path"], "tests/programs/sorted_search/src/main.rt");
+        assert_eq!((g["start"]["line"].as_u64(), g["start"]["column"].as_u64(), g["end"]["column"].as_u64()), (Some(20), Some(13), Some(29)));
+        assert_eq!(g["goal"]["name"], "returns-then-x-key-clause-hit");
+        assert_eq!(g["function"], "search");
+    }
     std::fs::remove_dir_all(&tmp).unwrap();
-    assert_eq!(code, 1, "{err}");
-    let v: Value = serde_json::from_str(&out).unwrap();
-    let goals: Vec<_> = v["findings"].as_array().unwrap().iter().filter(|f| f["rule"] == "unproved-goal").collect();
-    assert_eq!(goals.len(), 1, "{out}");
-    let g = goals[0];
-    assert_eq!(g["path"], "tests/programs/sorted_search/src/main.rt");
-    assert_eq!((g["start"]["line"].as_u64(), g["start"]["column"].as_u64(), g["end"]["column"].as_u64()), (Some(20), Some(13), Some(29)));
-    assert_eq!(g["goal"]["name"], "returns-then-x-key-clause-hit");
-    assert_eq!(g["function"], "search");
 }
 
 #[test]
