@@ -118,7 +118,8 @@ fn std_hover_from_an_external_module() {
         // Go to definition lands in Rattle's library.
         let def = lsp.request("textDocument/definition", json!({"textDocument": {"uri": u}, "position": {"line": 4, "character": 15}}));
         let target = def[0]["uri"].as_str().unwrap_or_default().to_string();
-        assert!(target.starts_with(&format!("file://{}/library/", rattle.display())), "{tag}: {def}");
+        let target_path = tower_lsp::lsp_types::Url::parse(&target).unwrap().to_file_path().unwrap();
+        assert!(rattlekit_core::project::canonical(&target_path).starts_with(rattlekit_core::project::canonical(&rattle.join("library"))), "{tag}: {def}");
     }
 }
 

@@ -8,6 +8,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tower_lsp::lsp_types::Url;
 
 pub fn rattle_src() -> Option<PathBuf> {
     let p = std::env::var_os("RATTLE_SRC")
@@ -242,7 +243,7 @@ impl Lsp {
             "initialize",
             json!({
                 "processId": null,
-                "rootUri": format!("file://{}", root.display()),
+                "rootUri": uri(root),
                 "capabilities": {"textDocument": {"completion": {"completionItem": {"snippetSupport": true}}}},
                 "initializationOptions": {"bazel": bazel(), "niceness": 10, "timeoutSecs": 600, "parameterHintsCommand": true}
             }),
@@ -272,7 +273,10 @@ impl Drop for Lsp {
 }
 
 pub fn uri(p: &Path) -> String {
-    format!("file://{}", std::fs::canonicalize(p).unwrap().display())
+    // Encode actual file URIs, including Windows drive/UNC prefixes and reserved
+    // characters in local filenames. Normalize the existing path like the server.
+    let path = rattlekit_core::project::canonical(p);
+    Url::from_file_path(&path).unwrap_or_else(|_| panic!("cannot form a file URI for {}", path.display())).to_string()
 }
 
 pub fn range(d: &Value) -> (u64, u64, u64, u64) {
@@ -334,7 +338,7 @@ pub fn lines_of(path: &Path) -> usize {
 
 impl Lsp {
     pub fn init_with(&mut self, root: &Path, options: Value) {
-        self.request("initialize", json!({"processId": null, "rootUri": format!("file://{}", root.display()), "capabilities": {}, "initializationOptions": options}));
+        self.request("initialize", json!({"processId": null, "rootUri": uri(root), "capabilities": {}, "initializationOptions": options}));
         self.notify("initialized", json!({}));
     }
 
