@@ -1,0 +1,3 @@
+# Foundation JSONL contract fixtures
+
+These are synthetic v1 streams modeled on the [Foundation protocol documentation at b7c0b8f](https://github.com/rattle-foundation/rattle/blob/b7c0b8f8964c3a94d80f78e3dd4b3cc3a8796bab/stack/cargo-rattle/PROVE-JSON.md), not output captured from a bootstrapped prover. The mock Cargo command verifies arguments and working directory and feeds them to the actual linter and stdio LSP server. `Rattle.json` is only a discovery sentinel for these tests; it is not an executable Foundation project. A real-toolchain smoke test remains necessary before promoting the optional backend out of experimental mode.

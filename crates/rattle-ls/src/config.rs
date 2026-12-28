@@ -15,6 +15,8 @@ pub enum Mode {
     Dev,
     /// `bazel build //pkg:name`: the verdict.
     Build,
+    /// A project-wide cargo rattle prove JSONL diagnostic run.
+    Foundation,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +24,7 @@ pub enum Mode {
 pub struct Config {
     /// The Bazel (or Bazelisk) command.
     pub bazel: String,
+    pub cargo: String,
     pub proof_mode: Mode,
     pub proof_on_save: bool,
     /// Run `rattle build --unproved` on a copy as you type.
@@ -46,6 +49,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             bazel: "bazel".into(),
+            cargo: "cargo".into(),
             proof_mode: Mode::Dev,
             proof_on_save: true,
             check_on_change: true,

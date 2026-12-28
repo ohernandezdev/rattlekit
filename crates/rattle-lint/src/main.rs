@@ -2,7 +2,8 @@
 //!
 //! Static rules read the `.rt` files, BUILD files and scripts under the given paths. With
 //! `--proofs dev` or `--proofs build` it also runs each crate's proof check through Bazel and
-//! reports every goal that isn't proved; `--from-log` reads a saved build log instead.
+//! reports every goal that isn't proved; `--proofs foundation` checks a cargo-rattle project.
+//! The two saved-log options let readers inspect previous results.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rattlekit_core::compiler::{self, Severity};
+use rattlekit_core::foundation;
 use rattlekit_core::diagnostics::{self, FileDiagnostic};
 use rattlekit_core::lint::{self, CrateFacts, RULES};
 use rattlekit_core::outline;
@@ -25,9 +27,12 @@ Lints the .rt files, BUILD files and scripts under each PATH (default: .).
 options:
   --format human|json|sarif   output format (default: human)
   --output FILE               write the report there instead of standard output
-  --proofs none|dev|build     also run each crate's proof check through Bazel and report every
+  --proofs none|dev|build|foundation
+                              also run each crate's proof check and report every
                               goal that isn't proved: dev = `bazel run //pkg:name.dev`,
                               build = `bazel build //pkg:name` (default: none)
+  --from-foundation-json FILE  read a complete Foundation JSONL proof stream
+  --cargo CMD                 the Cargo command for Foundation (default: cargo)
   --from-log FILE             read unproved goals from a saved compiler or Bazel log
   --module-root DIR           where the log's relative paths start (default: the module above PATH)
   --bazel CMD                 the Bazel command (default: bazel)
@@ -49,6 +54,8 @@ struct Options {
     output: Option<PathBuf>,
     proofs: String,
     from_log: Option<PathBuf>,
+    from_foundation: Option<PathBuf>,
+    cargo: String,
     module_root: Option<PathBuf>,
     bazel: String,
     root: PathBuf,
@@ -66,6 +73,8 @@ fn parse_args() -> Result<Options, String> {
         output: None,
         proofs: "none".into(),
         from_log: None,
+        from_foundation: None,
+        cargo: "cargo".into(),
         module_root: None,
         bazel: "bazel".into(),
         root: PathBuf::from("."),
@@ -82,6 +91,8 @@ fn parse_args() -> Result<Options, String> {
             "--format" => o.format = value("--format")?,
             "--output" | "-o" => o.output = Some(value("--output")?.into()),
             "--proofs" => o.proofs = value("--proofs")?,
+            "--from-foundation-json" => o.from_foundation = Some(value("--from-foundation-json")?.into()),
+            "--cargo" => o.cargo = value("--cargo")?,
             "--from-log" => o.from_log = Some(value("--from-log")?.into()),
             "--module-root" => o.module_root = Some(value("--module-root")?.into()),
             "--bazel" => o.bazel = value("--bazel")?,
@@ -118,9 +129,11 @@ fn parse_args() -> Result<Options, String> {
     if !["auto", "always", "never"].contains(&o.color.as_str()) {
         return Err(format!("--color must be auto, always or never, not {}", o.color));
     }
-    if !["none", "dev", "build"].contains(&o.proofs.as_str()) {
-        return Err(format!("--proofs must be none, dev or build, not {}", o.proofs));
+    if !["none", "dev", "build", "foundation"].contains(&o.proofs.as_str()) {
+        return Err(format!("--proofs must be none, dev, build or foundation, not {}", o.proofs));
     }
+    if o.from_foundation.is_some() && (o.from_log.is_some() || o.proofs != "none") { return Err("--from-foundation-json cannot be combined with --from-log or --proofs".into()); }
+    if o.from_log.is_some() && o.proofs == "foundation" { return Err("--from-log cannot be combined with --proofs foundation".into()); }
     for id in o.only.iter().chain(&o.disable) {
         if lint::rule(id).is_none() {
             return Err(format!("unknown rule {id}; see --list-rules"));
@@ -255,7 +268,31 @@ fn main() -> ExitCode {
 
     // Unproved goals: from a log, or by running the checks. A check with no answer is no pass.
     let mut unanswered: Vec<String> = Vec::new();
-    if let Some(log) = &opts.from_log {
+    if let Some(log) = &opts.from_foundation {
+        let folder = opts.module_root.as_ref().map(|p| project::canonical(p)).or_else(|| opts.paths.first().and_then(|p| foundation::root(&project::canonical(p))));
+        match (folder, std::fs::read_to_string(log)) {
+            (Some(folder), Ok(text)) => consume_foundation(&text, &folder, None, &mut findings, &mut unanswered),
+            (None, _) => unanswered.push("no Rattle.json found; supply --module-root for the saved Foundation stream".into()),
+            (_, Err(e)) => unanswered.push(format!("can't read {}: {e}", log.display())),
+        }
+    } else if opts.proofs == "foundation" {
+        let folders: std::collections::BTreeSet<_> = opts.paths.iter().chain(&files).map(|p| project::canonical(p)).filter(|p| roots.iter().any(|r| p.starts_with(r))).filter_map(|p| foundation::root(&p)).collect();
+        if folders.is_empty() { unanswered.push("no Rattle.json project under these paths".into()); }
+        for folder in folders {
+            let cmd = foundation::command(&folder, &opts.cargo);
+            eprintln!("rattle-lint: {} (in {})", cmd.display(), folder.display());
+            match std::process::Command::new(&cmd.program).args(&cmd.args).current_dir(&cmd.cwd).output() {
+                Ok(o) => {
+                    if !o.stderr.is_empty() { eprintln!("{}", String::from_utf8_lossy(&o.stderr)); }
+                    match std::str::from_utf8(&o.stdout) {
+                        Ok(stream) => consume_foundation(stream, &folder, Some(o.status.code()), &mut findings, &mut unanswered),
+                        Err(e) => unanswered.push(format!("Foundation output is not UTF-8: {e}")),
+                    }
+                }
+                Err(e) => unanswered.push(format!("can't run {}: {e}", cmd.program)),
+            }
+        }
+    } else if let Some(log) = &opts.from_log {
         let Ok(text) = std::fs::read_to_string(log) else {
             eprintln!("rattle-lint: can't read {}", log.display());
             return ExitCode::from(2);
@@ -391,6 +428,24 @@ fn prove(package: &Package, build: bool, bazel: &str) -> (Vec<FileDiagnostic>, V
         }
     }
     (findings, unanswered)
+}
+
+fn consume_foundation(stream: &str, folder: &Path, exit: Option<Option<i32>>, findings: &mut Vec<FileDiagnostic>, unanswered: &mut Vec<String>) {
+    let answer = foundation::parse(stream).and_then(|run| {
+        if let Some(status) = exit { run.check_exit(status)?; }
+        Ok(run)
+    });
+    let mut run = match answer {
+        Ok(r) => r,
+        Err(why) => { unanswered.push(why); return; }
+    };
+    foundation::resolve(&mut run, folder);
+    findings.extend(proof_findings(&run.report, folder));
+    if let Some(why) = run.trouble() { unanswered.push(why); }
+    for limitation in &run.limitations { eprintln!("rattle-lint: Foundation: {limitation}"); }
+    if run.verdict == foundation::Verdict::Proved {
+        eprintln!("rattle-lint: Foundation reported a successful project proof run (no per-function verdicts)");
+    }
 }
 
 fn proof_findings(report: &compiler::Report, module_root: &Path) -> Vec<FileDiagnostic> {

@@ -10,17 +10,18 @@ use rattlekit_core::bazel::{self, DevScript, Events, Target};
 use rattlekit_core::compiler::{self, Report};
 use rattlekit_core::coverage::{self, Coverage, Source};
 use rattlekit_core::diagnostics::{self, FileDiagnostic};
+use rattlekit_core::foundation;
 use rattlekit_core::modules::{self, Conditions, Tree};
 use rattlekit_core::names;
 use rattlekit_core::outline;
 use rattlekit_core::project::{self, canonical, Crate, FastCheck, Package};
 use rattlekit_core::scratch::Scratch;
 use rattlekit_core::snapshot::{Record, Snapshot};
-use tower_lsp::lsp_types::{MessageType, Position};
+use tower_lsp::lsp_types::{Location, MessageType, Position, Url};
 
 use crate::config::{Config, Mode};
 use crate::process::{can_run, run, Output};
-use crate::proofs::{GoalsNotification, GoalsParams, Now, Results, Run, Status};
+use crate::proofs::{FunctionView, GoalView, GoalsNotification, GoalsParams, Now, Results, Run, Status};
 use crate::scratch;
 use crate::server::{is_source, lsp_range, no_proofs_here, Backend, Buffers, State};
 use crate::text::LineIndex;
@@ -49,6 +50,8 @@ pub struct CrateState {
     /// What still stood of the proofs when `rattle/goals` was last sent.
     told: usize,
     proof_diags: Vec<FileDiagnostic>,
+    /// A Foundation run has goal views but never per-function proof evidence.
+    foundation_views: Option<Vec<FunctionView>>,
     check_task: Task,
     check_generation: u64,
     check_diags: Vec<FileDiagnostic>,
@@ -136,6 +139,9 @@ impl Backend {
     /// Starts a proof run if one can run here, and says why if not. `asked` is false on a save, which
     /// says nothing of a file that is in no package.
     pub async fn prove(&self, path: &Path, ask: Ask, asked: bool) -> bool {
+        if self.config().proof_mode == Mode::Foundation {
+            return self.prove_foundation(path, asked).await;
+        }
         let package = Package::of(path);
         let bazel = self.config().bazel;
         let trouble = if package.is_none() && !asked {
@@ -170,6 +176,183 @@ impl Backend {
         ps.running = Some(Vec::new());
         ps.task = Some(tokio::spawn(async move { this.check_package(package, path, ask, asked, generation).await }));
         true
+    }
+
+    /// Foundation v1 proves the Rattle.json project, not the selected function. Use the same
+    /// cancellation/generation machinery as the Bazel path; never populate per-function proofs.
+    async fn prove_foundation(&self, path: &Path, asked: bool) -> bool {
+        let config = self.config();
+        let Some(root) = foundation::root(path) else {
+            if asked { self.status("unavailable", "foundation", "No Rattle.json project was found above this file".into(), 0, 0, 0.0).await; }
+            return false;
+        };
+        let label = format!("foundation:{}", root.display());
+        if !can_run(&config.cargo, &root) {
+            self.status("unavailable", &label, format!("Cargo command '{}' was not found; set rattle.cargo and install cargo-rattle", config.cargo), 0, 0, 0.0).await;
+            return false;
+        }
+        let this = self.clone();
+        let mut st = self.state.lock().unwrap();
+        let ps = st.packages.entry(root.clone()).or_default();
+        ps.stop();
+        ps.module_root = root.clone();
+        ps.generation += 1;
+        let generation = ps.generation;
+        ps.running = Some(Vec::new());
+        ps.task = Some(tokio::spawn(async move { this.check_foundation(root, label, config, generation).await }));
+        true
+    }
+
+    async fn check_foundation(&self, root: PathBuf, label: String, config: Config, generation: u64) {
+        self.status("proving", &label, "Checking Rattle.json project via Foundation (not individual functions)…".into(), 0, 0, 0.0).await;
+        let started = Instant::now();
+        let key = (root.clone(), label.clone());
+        let cmd = foundation::command(&root, &config.cargo);
+        let out = self.run_logged(&cmd, &config).await;
+        let mut result = match &out {
+            Ok(o) => foundation::parse(&o.stdout).and_then(|mut r| {
+                r.check_exit(o.exit_status)?;
+                foundation::resolve(&mut r, &root);
+                Ok(r)
+            }),
+            Err(e) => Err(format!("Could not run {}: {e}", cmd.display())),
+        };
+        if let Ok(o) = &out {
+            if !o.stderr.trim().is_empty() { self.log(MessageType::INFO, o.stderr.clone()).await; }
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        let (files, end) = {
+            let mut st = self.state.lock().unwrap();
+            let Some(ps) = st.packages.get_mut(&root).filter(|ps| ps.generation == generation) else { return };
+            ps.running = None;
+            let State { docs, crates, .. } = &mut *st;
+            // Never report diagnostics on unsaved editor text as if it were the disk version.
+            if docs.iter().any(|(path, text)| path.starts_with(&root) && std::fs::read_to_string(path).ok().as_ref() != Some(text)) {
+                result = Err("Project has unsaved editor changes; save before checking Foundation proofs".into());
+            }
+            let cs = crates.entry(key.clone()).or_default();
+            let mut files = cs.files();
+            // A new Foundation run always replaces every previous project result, even on failure.
+            cs.results = Results::default();
+            cs.proof_diags.clear();
+            cs.foundation_views = Some(Vec::new());
+            let mut end = Outcome { mode: "foundation".into(), seconds, ..Default::default() };
+            match result {
+                Err(why) => { end.state = "error".into(); end.message = why; }
+                Ok(r) => {
+                    let map = diagnostics::path_mapper(root.clone(), None);
+                    // Cargo checked the disk; the unsaved-buffer check above ensures its ranges
+                    // are not remapped onto text that the prover did not read.
+                    let diags = diagnostics::from_report(&r.report, &map, &diagnostics::Disk);
+                    // Preserve file and goal identity, including equal function names in
+                    // different crates. The normal Results map is keyed by Bazel function name.
+                    let mut views = Vec::new();
+                    for m in r.report.messages.iter().filter(|m| m.has_goals()) {
+                        let (Some(file), Some(name)) = (&m.file, &m.function) else { continue };
+                        let path = map(file);
+                        let Ok(uri) = Url::from_file_path(&path) else { continue };
+                        let (line, col) = (m.line.saturating_sub(1), m.column.saturating_sub(1));
+                        let range = diagnostics::Range { start_line: line, start_col: col, end_line: line, end_col: col + 1 };
+                        let location = Location::new(uri.clone(), lsp_range(&diagnostics::Disk, &path, &range));
+                        let goals = diags.iter().filter(|d| d.path == path && d.function == m.function).filter_map(|d| {
+                            let goal = d.goal.as_ref()?;
+                            if !m.goals.contains(goal) { return None; }
+                            Some(GoalView { name: goal.name.clone(), summary: rattlekit_core::goals::summary(&goal.name).unwrap_or_else(|| format!("{} is not proved", goal.name)), statement: goal.text.clone(), notes: goal.notes.clone(), location: Location::new(uri.clone(), lsp_range(&diagnostics::Disk, &path, &d.range)) })
+                        }).collect();
+                        views.push(FunctionView { name: name.clone(), compiler_name: name.clone(), location, status: "open".into(), note: None, goals, facts: Vec::new() });
+                    }
+                    cs.foundation_views = Some(views);
+                    cs.proof_diags = diags;
+                    end.goals = r.goals;
+                    end.errors = r.report.messages.iter().filter(|m| m.severity == compiler::Severity::Error && !m.has_goals()).count();
+                    if let Some(why) = r.trouble() { end.state = "error".into(); end.message = why; }
+                    else if r.verdict == foundation::Verdict::Proved {
+                        end.state = "partly".into();
+                        end.message = "Foundation reported a successful project proof run; individual function coverage is not available".into();
+                    } else {
+                        end.state = "failed".into();
+                        end.message = format!("Foundation refused the project run ({} open goals, {} errors)", end.goals, end.errors);
+                    }
+                    if !r.limitations.is_empty() { end.message.push_str(&format!("; {}", r.limitations.join("; "))); }
+                }
+            }
+            cs.name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            cs.outcome = Some(end.clone());
+            files.extend(cs.files());
+            (files, end)
+        };
+        self.publish(files).await;
+        self.send_goals(&key).await;
+        self.status(&end.state, &label, end.message, end.goals, end.errors, seconds).await;
+        self.refresh_lenses();
+    }
+
+    /// Foundation gives no per-declaration dependency record. Withdraw the whole project's
+    /// previous outcome on an observed change rather than attempting to remap old diagnostics.
+    /// Abort a running check too: even an edit that is undone could change what it read.
+    pub async fn invalidate_foundation(&self, changed: &[PathBuf]) {
+        let (keys, files) = {
+            let mut st = self.state.lock().unwrap();
+            if st.config.proof_mode != Mode::Foundation { return; }
+            let mut keys = Vec::new();
+            let mut files = HashSet::new();
+            let roots: Vec<PathBuf> = st.packages.keys().filter(|root| changed.iter().any(|f| f.starts_with(root))).cloned().collect();
+            for root in roots {
+                let key = (root.clone(), format!("foundation:{}", root.display()));
+                let running = st.packages.get(&root).is_some_and(|ps| ps.running.is_some());
+                let prior = st.crates.get(&key).and_then(|cs| cs.outcome.as_ref()).is_some_and(|o| o.state != "changed");
+                if !running && !prior { continue; }
+                let ps = st.packages.get_mut(&root).unwrap();
+                ps.generation += 1;
+                ps.stop();
+                let generation = ps.generation;
+                let cs = st.crates.entry(key.clone()).or_default();
+                files.extend(cs.files());
+                cs.results = Results::default();
+                cs.proof_diags.clear();
+                cs.foundation_views = Some(Vec::new());
+                cs.name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                cs.outcome = Some(Outcome { mode: "foundation".into(), state: "changed".into(), ..Default::default() });
+                keys.push((key, generation));
+            }
+            (keys, files)
+        };
+        if keys.is_empty() { return; }
+        self.publish(files).await;
+        for (key, generation) in keys {
+            self.send_goals(&key).await;
+            let still_changed = {
+                let st = self.state.lock().unwrap();
+                st.packages.get(&key.0).is_some_and(|ps| ps.generation == generation)
+            };
+            if still_changed {
+                self.status("changed", &key.1, "The Foundation project has changed since its last check. Save or check the project again.".into(), 0, 0, 0.0).await;
+            }
+        }
+        self.refresh_lenses();
+    }
+
+    /// Switching proof backends must remove the previous backend's diagnostics and claims.
+    pub async fn reset_proof_backend(&self) {
+        let (keys, files) = {
+            let mut st = self.state.lock().unwrap();
+            for ps in st.packages.values_mut() { ps.stop(); }
+            st.packages.clear();
+            st.shown = None;
+            let mut files = HashSet::new();
+            let keys: Vec<Key> = st.crates.drain().map(|(key, mut cs)| {
+                files.extend(cs.files());
+                cs.stop_checking();
+                key
+            }).collect();
+            (keys, files)
+        };
+        for (root, label) in keys {
+            self.client.send_notification::<GoalsNotification>(GoalsParams { root: root.display().to_string(), label, name: String::new(), state: "gone".into(), mode: "trial".into(), seconds: 0.0, errors: 0, functions: Vec::new() }).await;
+        }
+        self.publish(files).await;
+        self.refresh_lenses();
+        self.status("unavailable", "", "Proof backend changed; save or run a new check".into(), 0, 0, 0.0).await;
     }
 
     async fn log(&self, kind: MessageType, text: String) {
@@ -522,7 +705,7 @@ impl Backend {
             let Some(cs) = crates.get_mut(key) else { return };
             let Some(end) = cs.outcome.clone() else { return };
             cs.told = cs.results.standing(&now);
-            let functions = cs.results.views(&sources, &now);
+            let functions = cs.foundation_views.clone().unwrap_or_else(|| cs.results.views(&sources, &now));
             let has_changed = functions.iter().any(|f| f.status == "changed") && matches!(end.state.as_str(), "proved" | "partly");
             GoalsParams {
                 root: key.0.display().to_string(),
@@ -630,7 +813,7 @@ impl Backend {
     /// stops the check of the one before, so that there is one compiler at a time for a crate.
     pub fn schedule_check(&self, path: &Path) {
         let config = self.config();
-        if !config.check_on_change || !is_source(path) || no_proofs_here().is_some() {
+        if config.proof_mode == Mode::Foundation || !config.check_on_change || !is_source(path) || no_proofs_here().is_some() {
             return;
         }
         let Some(krate) = Crate::locate(path) else { return };
