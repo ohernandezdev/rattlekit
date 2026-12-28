@@ -50,8 +50,9 @@ pub struct CrateState {
     /// What still stood of the proofs when `rattle/goals` was last sent.
     told: usize,
     proof_diags: Vec<FileDiagnostic>,
-    /// A Foundation run has goal views but never per-function proof evidence.
+    /// Historical positive coverage (not an unconditional promise) and open goals.
     foundation_views: Option<Vec<FunctionView>>,
+    foundation_snapshot: Option<Snapshot>,
     check_task: Task,
     check_generation: u64,
     check_diags: Vec<FileDiagnostic>,
@@ -179,7 +180,7 @@ impl Backend {
     }
 
     /// Foundation v1 proves the Rattle.json project, not the selected function. Use the same
-    /// cancellation/generation machinery as the Bazel path; never populate per-function proofs.
+    /// cancellation/generation machinery as the Bazel path; coverage is scoped to the run.
     async fn prove_foundation(&self, path: &Path, asked: bool) -> bool {
         let config = self.config();
         let Some(root) = foundation::root(path) else {
@@ -221,6 +222,7 @@ impl Backend {
         let started = Instant::now();
         let key = (root.clone(), label.clone());
         let cmd = toolchain.command;
+        let before = foundation::project_snapshot(&root);
         self.log(MessageType::INFO, format!("{} (in {})", cmd.display(), cmd.cwd.display())).await;
         let out = run_with_path(&cmd, config.niceness, config.timeout_secs, Some(&toolchain.path)).await;
         let mut result = match &out {
@@ -250,6 +252,7 @@ impl Backend {
             cs.results = Results::default();
             cs.proof_diags.clear();
             cs.foundation_views = Some(Vec::new());
+            cs.foundation_snapshot = None;
             let mut end = Outcome { mode: "foundation".into(), seconds, ..Default::default() };
             match result {
                 Err(why) => { end.state = "error".into(); end.message = why; }
@@ -275,6 +278,34 @@ impl Backend {
                         }).collect();
                         views.push(FunctionView { name: name.clone(), compiler_name: name.clone(), location, status: "open".into(), note: None, goals, facts: Vec::new() });
                     }
+                    // A location is not proof: require an explicit successful-run
+                    // coverage entry with a unique, exact declaration span, and no
+                    // observable local proof-input changes during the invocation.
+                    let unchanged = before.is_some() && before == foundation::project_snapshot(&root);
+                    let covered = if unchanged { foundation::matched_coverage(&r, &root) } else { Vec::new() };
+                    for (entry, path) in &covered {
+                        if !before.as_ref().is_some_and(|s| s.has_all(std::slice::from_ref(path))) { continue; }
+                        let Ok(uri) = Url::from_file_path(path) else { continue };
+                        let range = diagnostics::Range {
+                            start_line: entry.line - 1, start_col: entry.column - 1,
+                            end_line: entry.end_line - 1, end_col: entry.end_column - 1,
+                        };
+                        let note = format!("Compiler reported this declaration covered in the last Foundation run for crate {}. This is not a guarantee of current dependencies or contract strength.{}", entry.crate_name,
+                            if r.limitations.is_empty() { String::new() } else { format!(" Run limits: {}", r.limitations.join("; ")) });
+                        views.push(FunctionView {
+                            name: format!("{} · {}", entry.crate_name, entry.declaration),
+                            compiler_name: entry.declaration.clone(),
+                            location: Location::new(uri, lsp_range(&diagnostics::Disk, path, &range)),
+                            status: "checked".into(), note: Some(note), goals: Vec::new(), facts: Vec::new(),
+                        });
+                    }
+                    // If the files changed while we matched locations, withdraw them too.
+                    if unchanged && before == foundation::project_snapshot(&root) {
+                        cs.foundation_snapshot = before;
+                    } else {
+                        views.retain(|v| v.status != "checked");
+                    }
+                    let matched = views.iter().filter(|v| v.status == "checked").count();
                     cs.foundation_views = Some(views);
                     cs.proof_diags = diags;
                     end.goals = r.goals;
@@ -282,7 +313,9 @@ impl Backend {
                     if let Some(why) = r.trouble() { end.state = "error".into(); end.message = why; }
                     else if r.verdict == foundation::Verdict::Proved {
                         end.state = "partly".into();
-                        end.message = "Foundation reported a successful project proof run; individual function coverage is not available".into();
+                        end.message = if let Some(entries) = &r.checked {
+                            format!("Foundation reported a successful project proof run; {matched} of {} reported declarations matched unchanged local source; unlisted declarations are not known to be covered", entries.len())
+                        } else { "Foundation reported a successful project proof run; individual function coverage is not available".into() };
                     } else {
                         end.state = "failed".into();
                         end.message = format!("Foundation refused the project run ({} open goals, {} errors)", end.goals, end.errors);
@@ -305,6 +338,13 @@ impl Backend {
     /// previous outcome on an observed change rather than attempting to remap old diagnostics.
     /// Abort a running check too: even an edit that is undone could change what it read.
     pub async fn invalidate_foundation(&self, changed: &[PathBuf]) {
+        self.invalidate_foundation_matching(changed, None).await;
+    }
+
+    /// The polling fallback must not withdraw a more recent run that started
+    /// after we took the off-lock disk snapshot. The generation guard is tested
+    /// under the same lock as the invalidation.
+    async fn invalidate_foundation_matching(&self, changed: &[PathBuf], expected: Option<&HashMap<PathBuf, u64>>) {
         let (keys, files) = {
             let mut st = self.state.lock().unwrap();
             if st.config.proof_mode != Mode::Foundation { return; }
@@ -313,8 +353,21 @@ impl Backend {
             let roots: Vec<PathBuf> = st.packages.keys().filter(|root| changed.iter().any(|f| f.starts_with(root))).cloned().collect();
             for root in roots {
                 let key = (root.clone(), format!("foundation:{}", root.display()));
-                let running = st.packages.get(&root).is_some_and(|ps| ps.running.is_some());
+                let package = &st.packages[&root];
+                let running = package.running.is_some();
                 let prior = st.crates.get(&key).and_then(|cs| cs.outcome.as_ref()).is_some_and(|o| o.state != "changed");
+                if let Some(expected) = expected {
+                    if running || expected.get(&root) != Some(&package.generation) { continue; }
+                } else {
+                    // cargo-rattle may generate or update its lockfile during a
+                    // run. On that event alone, wait for the before/after
+                    // snapshot check rather than abort the process that wrote it.
+                    // A truly changed settled snapshot is still invalidated by
+                    // either a watcher or the polling fallback.
+                    let lock_only = changed.iter().filter(|f| f.starts_with(&root)).all(|f|
+                        f.file_name().is_some_and(|name| name == "Rattle.lock"));
+                    if lock_only && (running || st.crates.get(&key).is_none_or(|cs| cs.foundation_snapshot.is_none())) { continue; }
+                }
                 if !running && !prior { continue; }
                 let ps = st.packages.get_mut(&root).unwrap();
                 ps.generation += 1;
@@ -325,6 +378,7 @@ impl Backend {
                 cs.results = Results::default();
                 cs.proof_diags.clear();
                 cs.foundation_views = Some(Vec::new());
+                cs.foundation_snapshot = None;
                 cs.name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 cs.outcome = Some(Outcome { mode: "foundation".into(), state: "changed".into(), ..Default::default() });
                 keys.push((key, generation));
@@ -344,6 +398,19 @@ impl Backend {
             }
         }
         self.refresh_lenses();
+    }
+
+    /// Historical coverage for the current source, not a per-function proof verdict.
+    pub fn foundation_lenses(&self, path: &Path) -> Vec<FunctionView> {
+        let Some(root) = foundation::root(path) else { return Vec::new(); };
+        let st = self.state.lock().unwrap();
+        let key = (root.clone(), format!("foundation:{}", root.display()));
+        let Some(cs) = st.crates.get(&key) else { return Vec::new(); };
+        if cs.foundation_snapshot.is_none() || cs.foundation_snapshot != foundation::project_snapshot(&root)
+            || st.docs.iter().any(|(p, t)| p.starts_with(&root) && std::fs::read_to_string(p).ok().as_ref() != Some(t)) {
+            return Vec::new();
+        }
+        cs.foundation_views.iter().flatten().filter(|v| v.status == "checked" && v.location.uri.to_file_path().ok().as_deref() == Some(path)).cloned().collect()
     }
 
     /// Switching proof backends must remove the previous backend's diagnostics and claims.
@@ -719,7 +786,11 @@ impl Backend {
             let Some(cs) = crates.get_mut(key) else { return };
             let Some(end) = cs.outcome.clone() else { return };
             cs.told = cs.results.standing(&now);
-            let functions = cs.foundation_views.clone().unwrap_or_else(|| cs.results.views(&sources, &now));
+            let mut functions = cs.foundation_views.clone().unwrap_or_else(|| cs.results.views(&sources, &now));
+            if functions.iter().any(|f| f.status == "checked") &&
+                (cs.foundation_snapshot.is_none() || cs.foundation_snapshot != foundation::project_snapshot(&key.0)) {
+                functions.retain(|f| f.status != "checked");
+            }
             let has_changed = functions.iter().any(|f| f.status == "changed") && matches!(end.state.as_str(), "proved" | "partly");
             GoalsParams {
                 root: key.0.display().to_string(),
@@ -784,11 +855,35 @@ impl Backend {
         }
     }
 
+    /// Clients need not support watched-file notifications. Compare only settled
+    /// Foundation snapshots, off the state lock and off the async executor.
+    async fn poll_foundation_snapshots(&self) {
+        let snapshots = {
+            let st = self.state.lock().unwrap();
+            if st.config.proof_mode != Mode::Foundation { return; }
+            st.crates.iter().filter_map(|(key, cs)| {
+                let ps = st.packages.get(&key.0)?;
+                if ps.running.is_some() { return None; }
+                Some((key.0.clone(), ps.generation, cs.foundation_snapshot.clone()?))
+            }).collect::<Vec<_>>()
+        };
+        if snapshots.is_empty() { return; }
+        let Ok(changed) = tokio::task::spawn_blocking(move || {
+            snapshots.into_iter().filter_map(|(root, generation, snapshot)| {
+                (Some(snapshot) != foundation::project_snapshot(&root)).then_some((root, generation))
+            }).collect::<HashMap<_, _>>()
+        }).await else { return; };
+        if changed.is_empty() { return; }
+        let roots = changed.keys().cloned().collect::<Vec<_>>();
+        self.invalidate_foundation_matching(&roots, Some(&changed)).await;
+    }
+
     /// Looks every few seconds whether another program changed what a proof rests on, such as `git`
     /// in a folder that the client doesn't watch.
     pub async fn keep_looking(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
+            self.poll_foundation_snapshots().await;
             let has_proofs = self.state.lock().unwrap().crates.values().any(|cs| cs.told > 0);
             if has_proofs {
                 self.retell(None).await;
