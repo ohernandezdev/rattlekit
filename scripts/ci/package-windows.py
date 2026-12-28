@@ -147,7 +147,7 @@ def package(target, bin_dir, output):
         sources = work / "sources.tar"
         run(["git", "archive", "--format=tar", "--output", sources, "HEAD",
              "editors/vscode", "editors/textmate", "THIRD_PARTY_LICENSES.txt",
-             "tests/fixtures/sorted_search/src/main.rt"])
+             "tests/fixtures/sorted_search/src/main.rt", "crates/rattlekit-core/src/symbols.rs"])
         with tarfile.open(sources) as tar:
             tar.extractall(staging, filter="data")  # Python 3.12+, safe local staging.
         ext = staging / "editors/vscode"
