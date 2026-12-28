@@ -9,26 +9,29 @@ made, endorsed or supported by Anthropic. It is part of
 
 ## What works where
 
-Rattle's compiler and prover run only on x86-64 Linux. Everything that doesn't need them works on
-every system, with nothing to install but this extension.
+Proof execution through either backend requires x86-64 Linux. Foundation Preview 4 on Windows can
+build and run code but does not prove it. Compiler-independent features need neither toolchain.
 
 | | x86-64 Linux | Windows, ARM64 Linux, macOS (soon) |
 |---|---|---|
 | Highlighting, snippets, `\name` input for `→ ≡ ℕ` | ✓ | ✓ |
 | Outline, hover, go to definition, completions, signature help | ✓ | ✓ |
 | Lint: contracts that mislead, `unsafe` without a contract, foreign axioms | ✓ | ✓ |
-| Errors as you type, proofs, the Goals panel, formatting | with a Rattle checkout or supported Foundation install (proofs only) | through Remote SSH, WSL or an x86-64 dev container |
+| Proofs and the Goals panel | original Bazel checkout or Foundation Preview 4 | through Remote SSH, WSL or an x86-64 dev container |
+| Errors as you type (Bazel) / compiler formatting | built original Rattle checkout | remote x86-64 Linux |
 
-The macOS packages come once they have been tested on a Mac.
+The macOS packages require native validation before publishing. The 0.3.0 release candidate was
+validated via CLI/LSP and extension tests on x86-64 Linux; other platforms have not been retested.
 
 Where proofs can't run, the extension says so once and leaves you alone.
 
 ## What it does
 
-- **Goals.** Save a file and the real compiler checks the crate's proofs (`bazel run //pkg:name.dev`,
+- **Goals.** In default Bazel mode, save a file and the real compiler checks the crate's proofs (`bazel run //pkg:name.dev`,
   about 2 seconds for a small crate). The Goals panel lists what is left to prove, by function: what
   each goal asks, its statement, the values that break it, and the facts it may use. Click a goal to
-  jump to the code that made it. The button on a function's row proves only that function again.
+  jump to the code that made it. In Bazel mode the button on a function's row checks that
+  function again; Foundation checks the whole project.
 - **The same goals as squiggles**, on the `return`, the index `items[mid]`, the loop's `while` or the
   call whose `requires` you must show, and a line above each function: `✓ proved` or
   `✗ 2 goals not proved`.
@@ -86,12 +89,16 @@ The language server, `rattle-ls`, is in the extension.
 
 ## Honest limits
 
-- The compiler reports a goal's line but not its column. The extension finds the column from the
+- Foundation proof output is a project verdict. The original Preview 4 producer cannot report
+  per-function coverage; newer producers' explicit, uniquely matched declaration coverage is
+  labelled “covered last run,” with assumptions and other limits. Observed local changes and a
+  five-second polling fallback withdraw historical markers. Unlisted declarations are unknown.
+- The original Bazel compiler reports a goal's line but not its column. The extension finds the column from the
   goal's name; when it can't, it underlines the whole line.
-- `dev` mode is a trial, not a verdict: only `bazel build` proves the whole program. Proving one
+- Bazel `dev` mode is a trial, not a verdict: only `bazel build` proves the whole program. Proving one
   function takes the contracts of those that it calls as they are, and also runs any function whose
   name starts the same.
-- "Proved" means that this crate's own check covered that function, and that nothing it rests on has
+- In the Bazel backend, "Proved" means that this crate's own check covered that function, and that nothing it rests on has
   changed since: any edit, in the crate or in one below it, saved or not, takes it back until the next
   check. When the extension can't be sure, it says "not checked" and why. That is always so for
   `#[test]` functions, for methods in an `impl Type<'_>`, and for code behind a macro or a `#[cfg]` that it can't settle.

@@ -19,7 +19,7 @@ permissions:
   security-events: write # upload-sarif
 
 env:
-  RATTLEKIT: 0.2.0
+  RATTLEKIT: 0.3.0
 
 jobs:
   static:

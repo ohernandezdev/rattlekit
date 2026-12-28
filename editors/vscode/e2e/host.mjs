@@ -2,7 +2,7 @@
 // in a new profile, opens a crate, and runs host/check.js inside. It needs nothing but Node, or
 // VS Code itself as Node (ELECTRON_RUN_AS_NODE=1), and touches no profile of yours.
 //
-//   node host.mjs --vsix rattle-language-support-darwin-arm64-0.2.0.vsix [--code PATH]
+//   node host.mjs --vsix rattle-language-support-darwin-arm64-<version>.vsix [--code PATH]
 //
 // PATH is VS Code's program: `code` in a Linux tarball, `Code.exe`, or
 // `/Applications/Visual Studio Code.app/Contents/MacOS/Electron` (the default on a Mac).

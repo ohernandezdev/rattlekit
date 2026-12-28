@@ -27,16 +27,20 @@ checker, but no editor support for `.rt` files. rattlekit adds it:
 
 ## What works where
 
-Rattle's compiler and prover run only on x86-64 Linux. What needs neither works on every system,
-with nothing else to install.
+Proof execution through either backend requires x86-64 Linux. The original Anthropic Rattle
+compiler uses Bazel; Rattle Foundation's standalone Preview 4 can prove on Linux and build/run
+(but not prove) on Windows. Compiler-independent editor and lint features need neither toolchain.
+Foundation proof support is experimental and opt-in.
 
 | | x86-64 Linux | ARM64 Linux | macOS | Windows |
 |---|---|---|---|---|
 | Highlighting, snippets, `\name` input | ✓ | ✓ | ✓ | ✓ |
 | Outline, hover, go to definition, completions, signature help | ✓ | ✓ | ✓ | ✓ |
 | rattle-lint's static rules, in the editor and on the command line | ✓ | ✓ | ✓ | ✓ |
-| Errors as you type, proofs, the Goals panel, formatting | with a Rattle checkout | from a dev container¹ or Remote SSH | from a dev container¹ or Remote SSH | from WSL, a dev container or Remote SSH |
-| How 0.2.0 was tested | VS Code, end to end, with proofs | the server's editing tests, in an emulator | not run on a Mac yet, so its packages are not published | VS Code on Windows 11 x64, without proofs |
+| Proofs and Goals panel | original Bazel checkout or Foundation Preview 4 | from an x86-64 Linux dev container¹ or Remote SSH | from an x86-64 Linux dev container¹ or Remote SSH | from WSL, a dev container¹ or Remote SSH |
+| Errors as you type (Bazel) / compiler formatting | with a built original Rattle checkout | remote x86-64 Linux | remote x86-64 Linux | remote x86-64 Linux |
+| 0.2.0 validation (historical) | VS Code, end to end, with proofs | server editing tests in an emulator | not run on a Mac | VS Code on Windows 11 x64, without proofs |
+| 0.3.0 validation | workspace and extension tests; real Foundation Preview 4 via CLI and LSP | not retested | not retested | not retested |
 
 ¹ An x86-64 one. In a remote window VS Code installs the x86-64 Linux package by itself.
 
@@ -53,6 +57,8 @@ longer holds, and rattle-ls puts that refusal on the `return`, with the goal's s
 ![Neovim: tree-sitter-rattle colors the code and AnTT, rattle-ls shows the same goal](docs/media/neovim-goal.png)
 
 ## How it works
+
+### Default Bazel backend
 
 | When | rattle-ls runs | You see |
 |---|---|---|
@@ -76,7 +82,7 @@ Saving a file or invoking the proof command now runs `cargo-rattle prove --messa
 
 For CI, `rattle-lint --proofs foundation PATH` runs each discovered Foundation project; optionally supply `--cargo CMD` (Cargo wrapper) or `--cargo-rattle CMD` (direct executable). To examine a saved capture, use `rattle-lint --from-foundation-json goals.jsonl --module-root PATH PATH`. JSON, SARIF and human output continue to work. A check with no reliable answer exits with 2. A successful project verdict is reported as such, not as evidence for individual functions.
 
-### What "proved" means here
+### What “proved” means in the default Bazel backend
 
 A function is called proved only when all of this holds; otherwise its line says why not, or offers
 to prove it:
@@ -105,7 +111,7 @@ for offline discovery, editor configuration and explicit command overrides.
 
 To edit, none. For Bazel proofs, type errors and formatting:
 
-- x86-64 Linux, which is all Rattle supports.
+- x86-64 Linux, the supported native proof platform.
 - A Rattle checkout with the compiler built (`rattle/build/rattle`; Rattle's README explains the
   4–6 hour bootstrap) and Bazelisk installed as `bazel`.
 - Your crate in a Bazel package with a `rattle_binary` or `rattle_library` rule, inside the Rattle
@@ -115,18 +121,31 @@ To edit, none. For Bazel proofs, type errors and formatting:
 
 ### rattle-ls and rattle-lint
 
-Each [release](https://github.com/ohernandezdev/rattlekit/releases) has both programs for Linux (x86-64
-and ARM64, static) and Windows (x64 and ARM64). The macOS ones come once they have run on a Mac; until
-then, build them there with the `cargo install` below.
+Download the binaries listed on the desired [GitHub release](https://github.com/ohernandezdev/rattlekit/releases).
+Archives contain both programs and their licenses. The Linux packages use static musl binaries.
+The 0.2.0 release provided Linux and Windows packages; use the actual assets listed for each later
+release. macOS packages require native validation before publishing.
+
+For example, when the 0.3.0 x86-64 Linux asset is available:
 
 ```sh
-# x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+version=0.3.0
 target=x86_64-unknown-linux-musl
-curl -L https://github.com/ohernandezdev/rattlekit/releases/download/v0.2.0/rattlekit-0.2.0-$target.tar.gz | tar xz
-mkdir -p ~/.local/bin && mv rattlekit-0.2.0-$target/rattle-* ~/.local/bin/    # a folder on your PATH
+archive=rattlekit-$version-$target.tar.gz
+base=https://github.com/ohernandezdev/rattlekit/releases/download/v$version
+(
+  set -e
+  curl -fLO "$base/$archive"
+  curl -fLO "$base/SHA256SUMS"
+  awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum --check -
+  tar xzf "$archive"
+  mkdir -p ~/.local/bin
+  install -m 755 "rattlekit-$version-$target/rattle-ls" "rattlekit-$version-$target/rattle-lint" ~/.local/bin/
+)
 ```
 
-On Windows, take `rattlekit-0.2.0-x86_64-pc-windows-msvc.zip`. `SHA256SUMS` has the hashes.
+For Windows, select the matching `*-pc-windows-msvc.zip` asset if available and verify its
+SHA-256 using the same release's checksum file.
 
 Or build them: `cargo install --git https://github.com/ohernandezdev/rattlekit rattle-ls rattle-lint`.
 
@@ -137,14 +156,19 @@ The VS Code extension bundles its own rattle-ls; every other editor needs it on 
 Install **Rattle Language Support (unofficial)** from the Marketplace or Open VSX, or build it:
 
 ```sh
+# Use Rust 1.101.0, matching CI and the license inventory.
 scripts/build-all.sh linux-x64      # or darwin-arm64, win32-x64, ..; with no argument, all eight
-code --install-extension dist/rattle-language-support-linux-x64-0.2.0.vsix
+# NATIVE_MUSL=1 scripts/build-all.sh linux-x64   # on a matching x86-64 Linux host, without Zig
+code --install-extension dist/rattle-language-support-linux-x64-0.3.0.vsix
 ```
 
-Settings are under `rattle.*`: `proofMode` (`dev` or `build`), `proofOnSave`, `checkOnChange`,
-`lint`, `bazel`, `compiler`, `formatter`, `bazelArgs`, `niceness`, `timeoutSecs`, `codeLens`,
-`server.path`, `antt.path`. The commands **Rattle: Prove this crate now** and **Rattle: Prove this
-function** run a check at once. If `antt` is on `PATH`, `.antt` files also get AnTT's own `antt lsp`.
+Settings are under `rattle.*`: `proofMode` (`dev` by default, `build`, or experimental
+`foundation`), `proofOnSave`, `checkOnChange`, `lint`, `bazel`, `cargoRattle`, `cargo`,
+`compiler`, `formatter`, `bazelArgs`, `niceness`, `timeoutSecs`, `codeLens`, `server.path`,
+`antt.path`. **Rattle: Configure Foundation proofs** enables the experimental backend only in
+the current trusted workspace. **Rattle: Prove this crate now** and **Rattle: Prove this function**
+run a proof check; Foundation always checks the whole project. If `antt` is on PATH, `.antt`
+files also get AnTT's own `antt lsp`. The extension does not start servers in untrusted folders.
 
 ### Neovim (0.11+)
 

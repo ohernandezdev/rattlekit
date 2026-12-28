@@ -5,9 +5,11 @@
 #   scripts/build-all.sh                    everything, in dist/
 #   scripts/build-all.sh linux-x64 ...      only these VS Code platforms (and their archives)
 #
-# It needs rustup, npm, uv (for cargo-zigbuild and Zig, which link for macOS and ARM64 Linux without
+# It needs rustup with Rust 1.101.0 (the same version as CI and the license inventory), npm,
+# uv (for cargo-zigbuild and Zig, which link for macOS and ARM64 Linux without
 # their SDKs) and cargo-xwin (which downloads Microsoft's CRT and SDK, under their license, to link
 # for Windows). Env: JOBS (default: half the cores), NICE (default 15).
+# NATIVE_MUSL=1 uses the local Rust musl target on a matching x86-64 Linux host (no Zig).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,6 +18,7 @@ dist="$root/dist"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/target}
 case "$CARGO_TARGET_DIR" in /*) ;; *) CARGO_TARGET_DIR="$root/$CARGO_TARGET_DIR" ;; esac
 jobs=${JOBS:-$(($(nproc) / 2))}
+[ "$jobs" -gt 0 ] || jobs=1
 low=(nice -n "${NICE:-15}")
 version=$(node -p 'require(process.argv[1]).version' "$ext/package.json")
 
@@ -39,22 +42,45 @@ for p in "${platforms[@]}"; do [ -n "${rust[$p]:-}" ] || die "unknown platform '
 
 cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$root/Cargo.toml")
 [ "$cargo_version" = "$version" ] || die "Cargo.toml has version $cargo_version, and the extension $version"
+required_rust=1.101.0
+actual_rust=$(rustc --version | awk '{print $2}')
+[ "$actual_rust" = "$required_rust" ] || die "Use Rust $required_rust (CI and license inventory); rustup toolchain install $required_rust --profile minimal and set RUSTUP_TOOLCHAIN=$required_rust"
+
+# The license audit inventories the standard libraries for every supported target even when
+# building one platform. Download those components only, not unrequested linkers or SDKs.
+for t in $(printf '%s\n' "${rust[@]}" | sort -u); do
+  rustup target list --installed | grep -qx "$t" || rustup target add "$t"
+done
 
 # ---- The programs: one cargo run for each linker, with its targets built side by side.
-zig=() xwin=()
+zig=() xwin=() native=()
+host=$(rustc -vV | sed -n 's/^host: //p')
 for t in $(printf '%s\n' "${platforms[@]}" | while read -r p; do echo "${rust[$p]}"; done | sort -u); do
-  rustup target list --installed | grep -qx "$t" || rustup target add "$t"
-  case "$t" in *windows*) xwin+=(--target "$t") ;; *) zig+=(--target "$t") ;; esac
+  case "$t" in
+    *windows*) xwin+=(--target "$t") ;;
+    x86_64-unknown-linux-musl)
+      if [ "${NATIVE_MUSL:-0}" = 1 ] && [[ "$host" == x86_64-unknown-linux-* ]]; then
+        native+=(--target "$t")
+      else
+        zig+=(--target "$t")
+      fi ;;
+    *) zig+=(--target "$t") ;;
+  esac
 done
 cd "$root"
 packages=(-p rattle-ls -p rattle-lint)
 logs=$(mktemp -d)
 # Panic messages name source files; leave this computer's folders out of them.
-export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$root=/rattlekit --remap-path-prefix=$HOME=/home"
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$root=/rattlekit --remap-path-prefix=$HOME=/home"
 trap 'rm -rf "$logs"' EXIT
-echo "==> building for ${zig[*]//--target/} ${xwin[*]//--target/}"
+echo "==> building for ${zig[*]//--target/} ${xwin[*]//--target/} ${native[*]//--target/}"
 # Side by side, each in a target folder of its own, since cargo locks it.
 pids=()
+if [ ${#native[@]} -gt 0 ]; then
+  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/native" "${low[@]}" cargo build \
+    --release --locked -j "$jobs" "${native[@]}" "${packages[@]}" >"$logs/native" 2>&1 &
+  pids+=("$!:native")
+fi
 if [ ${#zig[@]} -gt 0 ]; then
   # Without a minimum, the linker stamps the newest macOS, and older ones may refuse the program.
   MACOSX_DEPLOYMENT_TARGET=11.0 "${low[@]}" uvx --from cargo-zigbuild==0.25.1 --with ziglang cargo-zigbuild zigbuild \
@@ -71,7 +97,13 @@ for p in "${pids[@]}"; do
   wait "${p%%:*}" || { cat "$logs/${p#*:}" >&2; die "the ${p#*:} build failed"; }
 done
 release_of() {
-  case "$1" in *windows*) echo "$CARGO_TARGET_DIR/windows/$1/release" ;; *) echo "$CARGO_TARGET_DIR/$1/release" ;; esac
+  case "$1" in
+    *windows*) echo "$CARGO_TARGET_DIR/windows/$1/release" ;;
+    x86_64-unknown-linux-musl)
+      if [ ${#native[@]} -gt 0 ]; then echo "$CARGO_TARGET_DIR/native/$1/release"
+      else echo "$CARGO_TARGET_DIR/$1/release"; fi ;;
+    *) echo "$CARGO_TARGET_DIR/$1/release" ;;
+  esac
 }
 
 # ---- The VS Code packages.
