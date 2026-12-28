@@ -18,6 +18,7 @@
 
 pub mod bazel;
 pub mod compiler;
+pub mod couplet;
 pub mod coverage;
 pub mod diagnostics;
 pub mod goals;

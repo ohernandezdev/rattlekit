@@ -19,6 +19,8 @@ use rattlekit_core::bazel::{self, Events};
 use rattlekit_core::project::{self, Crate, Package};
 use rattlekit_core::scratch::Scratch;
 use serde_json::json;
+use rattlekit_core::couplet::{Operation as CoupletOperation, Policy as ContractPolicy};
+mod couplet_import;
 
 const USAGE: &str = "usage: rattle-lint [OPTIONS] [PATH]...
 
@@ -32,6 +34,12 @@ options:
                               goal that isn't proved: dev = `bazel run //pkg:name.dev`,
                               build = `bazel build //pkg:name` (default: none)
   --from-foundation-json FILE  read a complete Foundation JSONL proof stream
+  --from-couplet-json FILE     import a saved Couplet check --json report (no source checks)
+  --from-couplet-compare-json FILE  import a saved Couplet compare --json report
+  --contract-policy advisory|strict|regressions
+                              Couplet import only: advisory (default) does not gate;
+                              strict gates check concerns/ledger acceptance; regressions gates compare.
+                              Either gate exits 2 on incomplete reports; --fail-on does not bypass it.
   --cargo CMD                 explicit Cargo-compatible command for Foundation
   --cargo-rattle CMD          explicit direct cargo-rattle command for Foundation
                               (default: discover an installed cargo-rattle)
@@ -57,6 +65,8 @@ struct Options {
     proofs: String,
     from_log: Option<PathBuf>,
     from_foundation: Option<PathBuf>,
+    from_couplet: Option<(CoupletOperation, PathBuf)>,
+    contract_policy: Option<ContractPolicy>,
     cargo: String,
     cargo_rattle: String,
     module_root: Option<PathBuf>,
@@ -77,6 +87,8 @@ fn parse_args() -> Result<Options, String> {
         proofs: "none".into(),
         from_log: None,
         from_foundation: None,
+        from_couplet: None,
+        contract_policy: None,
         cargo: String::new(),
         cargo_rattle: String::new(),
         module_root: None,
@@ -96,6 +108,19 @@ fn parse_args() -> Result<Options, String> {
             "--output" | "-o" => o.output = Some(value("--output")?.into()),
             "--proofs" => o.proofs = value("--proofs")?,
             "--from-foundation-json" => o.from_foundation = Some(value("--from-foundation-json")?.into()),
+            "--from-couplet-json" | "--from-couplet-compare-json" => {
+                if o.from_couplet.is_some() { return Err("select exactly one saved Couplet check or compare report".into()); }
+                let op = if a == "--from-couplet-json" { CoupletOperation::Check } else { CoupletOperation::Compare };
+                o.from_couplet = Some((op, value(&a)?.into()));
+            }
+            "--contract-policy" => {
+                if o.contract_policy.is_some() { return Err("select only one contract policy".into()); }
+                o.contract_policy = Some(match value("--contract-policy")?.as_str() {
+                    "advisory" => ContractPolicy::Advisory, "strict" => ContractPolicy::Strict,
+                    "regressions" => ContractPolicy::Regressions,
+                    _ => return Err("--contract-policy must be advisory, strict or regressions".into()),
+                });
+            }
             "--cargo" => o.cargo = value("--cargo")?,
             "--cargo-rattle" => o.cargo_rattle = value("--cargo-rattle")?,
             "--from-log" => o.from_log = Some(value("--from-log")?.into()),
@@ -125,8 +150,18 @@ fn parse_args() -> Result<Options, String> {
             _ => o.paths.push(a.into()),
         }
     }
-    if o.paths.is_empty() {
-        o.paths.push(".".into());
+    if let Some((op, _)) = &o.from_couplet {
+        if !o.paths.is_empty() || o.proofs != "none" || o.from_log.is_some() || o.from_foundation.is_some()
+            || !o.only.is_empty() || !o.disable.is_empty() || o.module_root.is_some()
+            || !o.cargo.is_empty() || !o.cargo_rattle.is_empty() || o.bazel != "bazel" || o.root != Path::new(".") {
+            return Err("Couplet import is report-only; do not combine it with source paths, proof execution, or source lint options".into());
+        }
+        if !o.contract_policy.unwrap_or(ContractPolicy::Advisory).applies(*op) {
+            return Err("strict policy is for check reports; regressions policy is for compare reports".into());
+        }
+    } else {
+        if o.contract_policy.is_some() { return Err("--contract-policy requires a saved Couplet report".into()); }
+        if o.paths.is_empty() { o.paths.push(".".into()); }
     }
     if !["human", "json", "sarif"].contains(&o.format.as_str()) {
         return Err(format!("unknown format {}", o.format));
@@ -220,6 +255,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Import does not discover crates, read source files or launch any subprocess.
+    if let Some((op, path)) = &opts.from_couplet {
+        return couplet_import::execute(path, *op, opts.contract_policy.unwrap_or(ContractPolicy::Advisory), &opts.format, opts.output.as_deref());
+    }
     let root = project::canonical(&opts.root);
     let mut files = Vec::new();
     for p in &opts.paths {

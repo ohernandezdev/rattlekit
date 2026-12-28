@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": "0.8.0",
+  "exit_code": 2,
+  "crates": [
+    {"crate": "synthetic/failure", "target":"failure", "checker":"synthetic", "unread_public":2, "final_build":"FAILED", "functions":[
+      {"function":"a", "verdict":"unknown", "name":"DRAFT", "detail":"build failed", "reason":"build", "why":"no usable answer"},
+      {"function":"b", "verdict":"unknown", "name":"DRAFT", "detail":"timed out", "reason":"timeout", "why":"time budget"}
+    ]},
+    {"crate": "synthetic/skipped", "functions":[], "skipped":"batch time limit"},
+    {"crate": "synthetic/error", "functions":[], "error":"could not read crate"},
+    {"crate": "synthetic/empty", "target":"empty", "checker":"synthetic", "unread_public":0, "functions":[]}
+  ]
+}
