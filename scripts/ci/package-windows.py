@@ -76,21 +76,6 @@ def checksum_file(output, paths):
     return entries
 
 
-def validator_env():
-    """check-vsix uses Info-ZIP; the hosted runner has Git for Windows installed."""
-    env = os.environ.copy()
-    if shutil.which("unzip", path=env.get("PATH")):
-        return env
-    git = shutil.which("git")
-    if git:
-        for ancestor in Path(git).parents:
-            directory = ancestor / "usr/bin"
-            if (directory / "unzip.exe").is_file():
-                env["PATH"] = str(directory) + os.pathsep + env.get("PATH", "")
-                return env
-    raise RuntimeError("Missing unzip for the existing VSIX validator (check Git for Windows usr/bin)")
-
-
 def check_binaries(bin_dir, architecture):
     # Also validate rattle-lint.exe, not merely the VSIX's bundled rattle-ls.exe.
     javascript = r"""
@@ -161,7 +146,7 @@ def package(target, bin_dir, output):
              "package", "--target", vsix_target, "--out", vsix], ext)
 
         archive_binaries(archive, folder, bin_dir)
-        run(["node", ROOT / "scripts/check-vsix.mjs", vsix], env=validator_env())
+        run(["node", ROOT / "scripts/check-vsix.mjs", vsix, "--python", sys.executable])
         verify_bundle(archive, vsix, folder, bin_dir)
         # Execute exactly the archived binaries. This is native editing smoke,
         # not a Windows proof claim. The proof-backend unsupported gate is tested.

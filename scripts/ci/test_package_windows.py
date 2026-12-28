@@ -4,6 +4,9 @@ import pathlib
 import tempfile
 import unittest
 import zipfile
+import subprocess
+import sys
+import warnings
 
 spec = importlib.util.spec_from_file_location("package_windows", pathlib.Path(__file__).with_name("package-windows.py"))
 package = importlib.util.module_from_spec(spec)
@@ -39,6 +42,21 @@ class PackageTests(unittest.TestCase):
                 z.write(sources / "THIRD_PARTY_LICENSES.txt", "extension/THIRD_PARTY_LICENSES.txt")
             with self.assertRaisesRegex(ValueError, "VSIX server differs"):
                 package.verify_bundle(archive, vsix, label, binaries, sources)
+
+    def test_validator_rejects_duplicate_zip_entries_without_unzip(self):
+        with tempfile.TemporaryDirectory() as name:
+            vsix = pathlib.Path(name) / "duplicate.vsix"
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(vsix, "w") as z:
+                    z.writestr("extension/package.json", "{}")
+                    z.writestr("extension/package.json", '{"version":"other"}')
+            result = subprocess.run(
+                ["node", str(package.ROOT / "scripts/check-vsix.mjs"),
+                 str(vsix), "--python", sys.executable],
+                capture_output=True, text=True, encoding="utf-8")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("VSIX contains duplicate entries", result.stderr)
 
     def test_archive_rejects_extra_files(self):
         with tempfile.TemporaryDirectory() as name:

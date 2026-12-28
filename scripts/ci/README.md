@@ -32,7 +32,7 @@ This explicit flag makes missing compiler prerequisites fail rather than self-sk
 ## Native Windows release artifacts (not publication)
 
 The `Native Windows artifacts` workflow is separate from the Linux proof smoke.
-It runs on release-branch pushes, manual dispatches, and relevant CI-script pull
+It runs on manual dispatches and relevant CI-script pull
 requests using independent native x64 (`windows-latest`) and ARM64
 (`windows-11-arm`) hosted runners. A failure on one does not cancel the other.
 The Windows jobs use the runner's installed Visual Studio C++ components and
@@ -56,7 +56,7 @@ publishes to a marketplace, or persists checkout credentials. Verify the
 recorded source commit/tree and checksums before adding artifacts to a release.
 
 Local reproduction on a trusted native Windows machine with Rustup, Python
-3.12+, Node 24.24.0, Git for Windows (including unzip), and already installed
+3.12+, Node 24.24.0, Git for Windows, and already installed
 native MSVC/SDK:
 
 ```powershell
