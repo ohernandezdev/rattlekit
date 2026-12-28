@@ -281,6 +281,7 @@ fn a_build_that_proves() {
 }
 
 /// A check that is given up on says nothing, and the panel must not keep what the last one said.
+#[cfg(unix)]
 #[test]
 fn a_check_that_does_not_finish() {
     use std::os::unix::fs::PermissionsExt;

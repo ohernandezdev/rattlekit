@@ -315,9 +315,10 @@ fn main() -> ExitCode {
         };
         let module_root = opts
             .module_root
-            .clone()
+            .as_ref()
+            .map(|p| project::canonical(p))
             .or_else(|| opts.paths.first().and_then(|p| project::module_root(&project::canonical(p))))
-            .unwrap_or_else(|| PathBuf::from("."));
+            .unwrap_or_else(|| project::canonical(Path::new(".")));
         let report = compiler::parse(&text);
         // Bazel's own errors, and nothing from the compiler that would explain them.
         if report.messages.is_empty() && (!report.other_errors.is_empty() || text.contains("Build did NOT complete successfully")) {
@@ -466,7 +467,10 @@ fn consume_foundation(stream: &str, folder: &Path, exit: Option<Option<i32>>, fi
 
 fn proof_findings(report: &compiler::Report, module_root: &Path) -> Vec<FileDiagnostic> {
     let map = diagnostics::path_mapper(module_root.to_path_buf(), None);
-    diagnostics::from_report(report, &map, &diagnostics::Disk)
+    // Keep compiler paths in the same form as static findings and the report root.
+    // In particular, Windows logs and TEMP can use an 8.3 alias of the same file.
+    let canonical_map = |printed: &str| project::canonical(&map(printed));
+    diagnostics::from_report(report, &canonical_map, &diagnostics::Disk)
         .into_iter()
         .map(|mut d| {
             if d.code == "compiler" {

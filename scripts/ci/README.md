@@ -28,3 +28,43 @@ RATTLE_SRC=/absolute/path/to/rattle RATTLE_BAZEL=/absolute/path/to/bazel \
 ```
 
 This explicit flag makes missing compiler prerequisites fail rather than self-skip. That heavier run is outside the hosted Preview 4 CI job; existing Bazel fixtures and mock regressions still execute in its regular Rust suite.
+
+## Native Windows release artifacts (not publication)
+
+The `Native Windows artifacts` workflow is separate from the Linux proof smoke.
+It runs on manual dispatches and relevant CI-script pull
+requests using independent native x64 (`windows-latest`) and ARM64
+(`windows-11-arm`) hosted runners. A failure on one does not cancel the other.
+The Windows jobs use the runner's installed Visual Studio C++ components and
+Windows SDK, pinned Rust 1.101.0, and Node 24.24.0. They require the correct
+native MSVC compiler/linker and installed static CRT libraries; they never
+install a new SDK, accept an SDK license, or use cargo-xwin.
+
+Each successful job runs the locked Rust suite and extension test suite,
+builds the actual executables with static CRT, validates their PE architecture
+and imports, packages the native VSIX and CLI ZIP, and runs an editing smoke
+from the extracted ZIP. The smoke covers version, lint, LSP initialization and
+document symbols, and checks that automatic Foundation proof reports its
+unsupported Windows platform instead of falsely claiming success. This is not
+a Windows proof test. Existing Bazel tests needing a bootstrapped compiler may
+self-skip.
+
+Download a job's artifacts from its successful Actions run: the VSIX, native
+binary ZIP, SHA256SUMS, and build-receipt.json (source commit/tree, architecture
+and actual artifact hashes). The workflow never signs, tags, creates a release,
+publishes to a marketplace, or persists checkout credentials. Verify the
+recorded source commit/tree and checksums before adding artifacts to a release.
+
+Local reproduction on a trusted native Windows machine with Rustup, Python
+3.12+, Node 24.24.0, Git for Windows, and already installed
+native MSVC/SDK:
+
+```powershell
+# In an LF checkout, with a matching native Windows host/toolchain:
+./scripts/ci/build-windows.ps1 -Architecture x64
+python scripts/ci/package-windows.py --target x86_64-pc-windows-msvc --bin-dir target/windows-release-x64/x86_64-pc-windows-msvc/release --output "$env:TEMP/rattlekit-windows-x64"
+```
+
+For native ARM64, substitute `arm64` and `aarch64-pc-windows-msvc` in the
+corresponding paths. The packager rejects non-Windows execution and a nonempty
+output directory.

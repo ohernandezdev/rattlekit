@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0
+
+Adds an optional [Rattle Foundation](https://github.com/rattle-foundation/rattle) backend.
+The original Bazel backend is still the default.
+
+- **Proofs without Bazel:** on x86-64 Linux, install Foundation Preview 4 and choose
+  **Rattle: Configure Foundation proofs**. The language server discovers the installed standalone
+  `cargo-rattle`; no Rust Cargo or original Rattle checkout is necessary. Explicit Cargo-wrapper
+  and direct-executable settings are available for custom installations.
+- **Offline, trusted workspaces:** the Foundation runner passes `--offline`, ignores unsafe
+  workspace-relative executable search paths, and does not install toolchains or dependencies.
+  The VS Code extension does not start local servers in Restricted Mode.
+- **Structured diagnostics:** Foundation JSONL v1 goals, errors and warnings appear at their
+  source locations. Newer producers' precision metadata determines whether the location refers
+  to a line or a function; older Preview 4 goals remain explicitly approximate.
+- **Honest coverage:** for newer producers supplying explicit declaration coverage, the editor
+  shows matched declarations as “covered last run,” not as unconditional proof verdicts.
+  Observed edits, lockfile changes and a periodic local snapshot check withdraw stale markers.
+  Preview 4's original aggregate verdict does not report individual declaration coverage.
+- **CLI and CI:** `rattle-lint --proofs foundation` uses an installed producer, and
+  `--from-foundation-json` reads a saved stream. Incomplete or contradictory runs fail closed.
+  Reproducible CI exercises actual Preview 4 proofs, refusals and truncated captures as well as
+  the default workspace suite.
+
+Foundation proof commands check the whole nearest Rattle.json project; they do not enable the
+original Bazel-specific check as you type. Native proof support remains x86-64 Linux. The
+Foundation and original Rattle compilers are research previews, not production assurance tools.
+
 ## 0.2.0 (2026-12-22)
 
 Works on Windows and ARM64 Linux, not only on x86-64 Linux; macOS follows once it is tested on a Mac.

@@ -1,6 +1,6 @@
 id = "rattle"
 name = "Rattle (unofficial)"
-version = "0.2.0"
+version = "0.3.0"
 schema_version = 1
 authors = ["rattlekit contributors"]
 description = "Unofficial support for Anthropic's Rattle: proof goals from the compiler as diagnostics, contracts on hover."

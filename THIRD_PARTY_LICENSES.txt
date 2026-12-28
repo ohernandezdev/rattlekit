@@ -311,7 +311,7 @@ limitations under the License.
    Software.
 
 ================================================================================
-Rust's standard library 1.100.1
+Rust's standard library 1.101.0
   MIT OR Apache-2.0, and Unicode-3.0 for its Unicode tables
   https://github.com/rust-lang/rust
 --------------------------------------------------------------------------------
@@ -427,8 +427,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-adler2 (in Rust's standard library)
-  MIT, among others
+adler2 2.0.1 (in Rust's standard library)
+  0BSD OR MIT OR Apache-2.0
   https://crates.io/crates/adler2
 async-trait 0.1.92
   MIT OR Apache-2.0
@@ -612,6 +612,9 @@ cfg-if 1.0.4 (in Rust's standard library)
 cfg-if 1.0.5
   MIT OR Apache-2.0
   https://github.com/rust-lang/cfg-if
+cfg-if 1.0.5 (in Rust's standard library)
+  MIT OR Apache-2.0
+  https://crates.io/crates/cfg-if
 rustc-demangle 0.1.28 (in Rust's standard library)
   MIT/Apache-2.0
   https://crates.io/crates/rustc-demangle
@@ -1061,12 +1064,15 @@ DEALINGS IN THE SOFTWARE.
 libc 0.2.184 (in Rust's standard library)
   MIT OR Apache-2.0
   https://crates.io/crates/libc
-libc 0.2.189 (in Rust's standard library)
+libc 0.2.190 (in Rust's standard library)
   MIT OR Apache-2.0
   https://crates.io/crates/libc
 libc 0.2.191
   MIT OR Apache-2.0
   https://github.com/rust-lang/libc
+libc 0.2.191 (in Rust's standard library)
+  MIT OR Apache-2.0
+  https://crates.io/crates/libc
 --------------------------------------------------------------------------------
 Copyright (c) The Rust Project Developers
 
@@ -1162,6 +1168,9 @@ THE SOFTWARE.
 memchr 2.8.0 (in Rust's standard library)
   Unlicense OR MIT
   https://crates.io/crates/memchr
+memchr 2.8.3 (in Rust's standard library)
+  Unlicense OR MIT
+  https://crates.io/crates/memchr
 memchr 2.8.4
   Unlicense OR MIT
   https://github.com/BurntSushi/memchr
@@ -1189,8 +1198,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-miniz_oxide (in Rust's standard library)
-  MIT, among others
+miniz_oxide 0.9.1 (in Rust's standard library)
+  MIT OR Zlib OR Apache-2.0
   https://crates.io/crates/miniz_oxide
 --------------------------------------------------------------------------------
 MIT License
@@ -1443,8 +1452,8 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 
 ================================================================================
-object (in Rust's standard library)
-  MIT, among others
+object 0.40.0 (in Rust's standard library)
+  Apache-2.0 OR MIT
   https://crates.io/crates/object
 --------------------------------------------------------------------------------
 Copyright (c) 2015 The Gimli Developers

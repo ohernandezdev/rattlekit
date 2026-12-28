@@ -359,8 +359,9 @@ mod tests {
         let mut read = |p: &Path| std::fs::read_to_string(p).ok().map(|t| parse(&t));
         let tree = walk(&dir.join("src/main.rt"), &Conditions::default(), &mut read);
         let src = canonical(&dir.join("src"));
-        let mut got: Vec<(String, String, Presence)> =
-            tree.files.iter().map(|f| (f.real.strip_prefix(&src).unwrap().to_string_lossy().into_owned(), f.module.join("::"), f.presence)).collect();
+        // Compare path components, not platform-dependent display separators.
+        let mut got: Vec<(PathBuf, String, Presence)> =
+            tree.files.iter().map(|f| (f.real.strip_prefix(&src).unwrap().to_path_buf(), f.module.join("::"), f.presence)).collect();
         got.sort_by(|a, b| a.0.cmp(&b.0));
         std::fs::remove_dir_all(&dir).unwrap();
         let want = [
@@ -376,6 +377,8 @@ mod tests {
             ("old/win.rs", "old::win", Presence::LeftOut),
             ("tests.rt", "tests", Presence::ForTests),
         ];
-        assert_eq!(got, want.map(|(a, b, p)| (a.to_string(), b.to_string(), p)));
+        let mut want = want.map(|(a, b, p)| (PathBuf::from(a), b.to_string(), p));
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, want);
     }
 }
