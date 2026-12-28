@@ -170,3 +170,14 @@ test("package.json", () => {
   const listed = new Set([...readme.matchAll(/^\| `(rattle\.[\w.]+)` \|/gm)].map((m) => m[1]));
   assert.deepEqual([...listed].sort(), Object.keys(c.configuration.properties).sort());
 });
+
+test("Foundation coverage is not shown as a proved trial", () => {
+  const f = { ...crate.functions[1], name: "test · fee", status: "checked", note: "Run limits: assumed foreign contracts" };
+  const foundation = { ...crate, state: "partly", mode: "foundation", functions: [f] };
+  assert.equal(summary(foundation), "project run passed; 1 covered declaration");
+  const [checked] = rows([foundation]);
+  assert.equal(checked.label, "Compiler-covered in last run");
+  assert.equal(checked.kind, "checked");
+  assert.equal(checked.children[0].tooltip, f.note);
+  assert.equal(summary({ ...foundation, functions: [] }), "project run passed; function coverage unknown");
+});

@@ -757,11 +757,19 @@ impl LanguageServer for Backend {
         let uri = params.text_document.uri;
         let Some(path) = path_of(&uri).filter(|p| is_source(p)) else { return Ok(None) };
         if self.config().proof_mode == Mode::Foundation {
-            // An aggregate Foundation verdict is not a per-function proof. Expose one explicit
-            // project-wide command and no per-function lenses (which would mislead).
+            // All commands remain project-wide. Additional markers identify only
+            // compiler-covered declarations in the last unchanged local run.
             if rattlekit_core::foundation::root(&path).is_none() { return Ok(None); }
             let start = Position::new(0, 0);
-            return Ok(Some(vec![CodeLens { range: Range::new(start, start), command: Some(Command { title: "▶ check project (Foundation)".into(), command: "rattle-ls.prove".into(), arguments: Some(vec![Value::String(uri.to_string())]) }), data: None }]));
+            let mut lenses = vec![CodeLens { range: Range::new(start, start), command: Some(Command { title: "▶ check project (Foundation)".into(), command: "rattle-ls.prove".into(), arguments: Some(vec![Value::String(uri.to_string())]) }), data: None }];
+            for view in self.foundation_lenses(&path) {
+                let start = view.location.range.start;
+                lenses.push(CodeLens { range: Range::new(start, start), command: Some(Command {
+                    title: format!("Foundation: covered last run ({})", view.name), command: "rattle-ls.prove".into(),
+                    arguments: Some(vec![Value::String(uri.to_string())]),
+                }), data: None });
+            }
+            return Ok(Some(lenses));
         }
         let Some(package) = Package::of(&path) else { return Ok(None) };
         if no_proofs_here().is_some() {

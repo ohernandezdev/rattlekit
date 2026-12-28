@@ -50,8 +50,9 @@ pub struct CrateState {
     /// What still stood of the proofs when `rattle/goals` was last sent.
     told: usize,
     proof_diags: Vec<FileDiagnostic>,
-    /// A Foundation run has goal views but never per-function proof evidence.
+    /// Historical positive coverage (not an unconditional promise) and open goals.
     foundation_views: Option<Vec<FunctionView>>,
+    foundation_snapshot: Option<Snapshot>,
     check_task: Task,
     check_generation: u64,
     check_diags: Vec<FileDiagnostic>,
@@ -179,7 +180,7 @@ impl Backend {
     }
 
     /// Foundation v1 proves the Rattle.json project, not the selected function. Use the same
-    /// cancellation/generation machinery as the Bazel path; never populate per-function proofs.
+    /// cancellation/generation machinery as the Bazel path; coverage is scoped to the run.
     async fn prove_foundation(&self, path: &Path, asked: bool) -> bool {
         let config = self.config();
         let Some(root) = foundation::root(path) else {
@@ -208,6 +209,7 @@ impl Backend {
         let started = Instant::now();
         let key = (root.clone(), label.clone());
         let cmd = foundation::command(&root, &config.cargo);
+        let before = foundation::project_snapshot(&root);
         let out = self.run_logged(&cmd, &config).await;
         let mut result = match &out {
             Ok(o) => foundation::parse(&o.stdout).and_then(|mut r| {
@@ -236,6 +238,7 @@ impl Backend {
             cs.results = Results::default();
             cs.proof_diags.clear();
             cs.foundation_views = Some(Vec::new());
+            cs.foundation_snapshot = None;
             let mut end = Outcome { mode: "foundation".into(), seconds, ..Default::default() };
             match result {
                 Err(why) => { end.state = "error".into(); end.message = why; }
@@ -261,6 +264,34 @@ impl Backend {
                         }).collect();
                         views.push(FunctionView { name: name.clone(), compiler_name: name.clone(), location, status: "open".into(), note: None, goals, facts: Vec::new() });
                     }
+                    // A location is not proof: require an explicit successful-run
+                    // coverage entry with a unique, exact declaration span, and no
+                    // observable local proof-input changes during the invocation.
+                    let unchanged = before.is_some() && before == foundation::project_snapshot(&root);
+                    let covered = if unchanged { foundation::matched_coverage(&r, &root) } else { Vec::new() };
+                    for (entry, path) in &covered {
+                        if !before.as_ref().is_some_and(|s| s.has_all(std::slice::from_ref(path))) { continue; }
+                        let Ok(uri) = Url::from_file_path(path) else { continue };
+                        let range = diagnostics::Range {
+                            start_line: entry.line - 1, start_col: entry.column - 1,
+                            end_line: entry.end_line - 1, end_col: entry.end_column - 1,
+                        };
+                        let note = format!("Compiler reported this declaration covered in the last Foundation run for crate {}. This is not a guarantee of current dependencies or contract strength.{}", entry.crate_name,
+                            if r.limitations.is_empty() { String::new() } else { format!(" Run limits: {}", r.limitations.join("; ")) });
+                        views.push(FunctionView {
+                            name: format!("{} · {}", entry.crate_name, entry.declaration),
+                            compiler_name: entry.declaration.clone(),
+                            location: Location::new(uri, lsp_range(&diagnostics::Disk, path, &range)),
+                            status: "checked".into(), note: Some(note), goals: Vec::new(), facts: Vec::new(),
+                        });
+                    }
+                    // If the files changed while we matched locations, withdraw them too.
+                    if unchanged && before == foundation::project_snapshot(&root) {
+                        cs.foundation_snapshot = before;
+                    } else {
+                        views.retain(|v| v.status != "checked");
+                    }
+                    let matched = views.iter().filter(|v| v.status == "checked").count();
                     cs.foundation_views = Some(views);
                     cs.proof_diags = diags;
                     end.goals = r.goals;
@@ -268,7 +299,9 @@ impl Backend {
                     if let Some(why) = r.trouble() { end.state = "error".into(); end.message = why; }
                     else if r.verdict == foundation::Verdict::Proved {
                         end.state = "partly".into();
-                        end.message = "Foundation reported a successful project proof run; individual function coverage is not available".into();
+                        end.message = if let Some(entries) = &r.checked {
+                            format!("Foundation reported a successful project proof run; {matched} of {} reported declarations matched unchanged local source; unlisted declarations are not known to be covered", entries.len())
+                        } else { "Foundation reported a successful project proof run; individual function coverage is not available".into() };
                     } else {
                         end.state = "failed".into();
                         end.message = format!("Foundation refused the project run ({} open goals, {} errors)", end.goals, end.errors);
@@ -311,6 +344,7 @@ impl Backend {
                 cs.results = Results::default();
                 cs.proof_diags.clear();
                 cs.foundation_views = Some(Vec::new());
+                cs.foundation_snapshot = None;
                 cs.name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 cs.outcome = Some(Outcome { mode: "foundation".into(), state: "changed".into(), ..Default::default() });
                 keys.push((key, generation));
@@ -330,6 +364,19 @@ impl Backend {
             }
         }
         self.refresh_lenses();
+    }
+
+    /// Historical coverage for the current source, not a per-function proof verdict.
+    pub fn foundation_lenses(&self, path: &Path) -> Vec<FunctionView> {
+        let Some(root) = foundation::root(path) else { return Vec::new(); };
+        let st = self.state.lock().unwrap();
+        let key = (root.clone(), format!("foundation:{}", root.display()));
+        let Some(cs) = st.crates.get(&key) else { return Vec::new(); };
+        if cs.foundation_snapshot.is_none() || cs.foundation_snapshot != foundation::project_snapshot(&root)
+            || st.docs.iter().any(|(p, t)| p.starts_with(&root) && std::fs::read_to_string(p).ok().as_ref() != Some(t)) {
+            return Vec::new();
+        }
+        cs.foundation_views.iter().flatten().filter(|v| v.status == "checked" && v.location.uri.to_file_path().ok().as_deref() == Some(path)).cloned().collect()
     }
 
     /// Switching proof backends must remove the previous backend's diagnostics and claims.
@@ -705,7 +752,11 @@ impl Backend {
             let Some(cs) = crates.get_mut(key) else { return };
             let Some(end) = cs.outcome.clone() else { return };
             cs.told = cs.results.standing(&now);
-            let functions = cs.foundation_views.clone().unwrap_or_else(|| cs.results.views(&sources, &now));
+            let mut functions = cs.foundation_views.clone().unwrap_or_else(|| cs.results.views(&sources, &now));
+            if functions.iter().any(|f| f.status == "checked") &&
+                (cs.foundation_snapshot.is_none() || cs.foundation_snapshot != foundation::project_snapshot(&key.0)) {
+                functions.retain(|f| f.status != "checked");
+            }
             let has_changed = functions.iter().any(|f| f.status == "changed") && matches!(end.state.as_str(), "proved" | "partly");
             GoalsParams {
                 root: key.0.display().to_string(),

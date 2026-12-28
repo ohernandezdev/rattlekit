@@ -52,7 +52,10 @@ function summary(crate) {
   const how = `${crate.mode}, ${crate.seconds.toFixed(1)} s`;
   if (open) return `${plural(open, "goal")} open (${how})`;
   if (crate.errors) return `${plural(crate.errors, "error")}: see Problems`;
-  if (crate.state === "partly") return crate.mode === "foundation" ? "project run passed; function coverage unknown" : "not all proved yet";
+  if (crate.state === "partly") {
+    const checked = crate.functions.filter((f) => f.status === "checked").length;
+    return crate.mode === "foundation" ? (checked ? `project run passed; ${plural(checked, "covered declaration")}` : "project run passed; function coverage unknown") : "not all proved yet";
+  }
   if (crate.state === "changed") return "changed since its proof";
   if (crate.state === "built") return "built, not proved";
   if (crate.state === "error") return "the check failed: see the output";
@@ -63,6 +66,7 @@ function summary(crate) {
 function functionRows(crate) {
   const open = crate.functions.filter((f) => f.status === "open");
   const proved = crate.functions.filter((f) => f.status === "proved");
+  const checked = crate.functions.filter((f) => f.status === "checked");
   const changed = crate.functions.filter((f) => f.status === "changed");
   const unchecked = crate.functions.filter((f) => f.status === "unchecked");
   const out = open.map((f) => ({
@@ -96,6 +100,16 @@ function functionRows(crate) {
       description: String(proved.length),
       expanded: open.length === 0,
       children: proved.map((f) => ({ kind: "proved", label: f.name, location: f.location, fn: f, children: [] })),
+    });
+  }
+  if (checked.length) {
+    out.push({
+      kind: "checked",
+      label: "Compiler-covered in last run",
+      description: String(checked.length),
+      tooltip: "Positive coverage of these declarations only; not a current whole-program or contract-strength guarantee.",
+      expanded: open.length === 0,
+      children: checked.map((f) => ({ kind: "checked", label: f.name, tooltip: f.note, location: f.location, fn: f, children: [] })),
     });
   }
   if (unchecked.length) {
@@ -135,6 +149,7 @@ const ICONS = {
   changed: ["history", "editorWarning.foreground"],
   stale: ["history"],
   unchecked: ["circle-slash"],
+  checked: ["info"],
   crate: ["package"],
   goal: ["target", "testing.iconFailed"],
   statement: ["symbol-operator"],
