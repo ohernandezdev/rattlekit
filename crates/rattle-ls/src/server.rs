@@ -51,7 +51,7 @@ impl Notification for StatusNotification {
 #[derive(Default)]
 pub struct State {
     pub docs: HashMap<PathBuf, String>,
-    config: Config,
+    pub(crate) config: Config,
     pub crates: HashMap<Key, CrateState>,
     /// By their folders.
     pub packages: HashMap<PathBuf, PackageState>,
@@ -547,7 +547,7 @@ impl LanguageServer for Backend {
         tokio::spawn(self.clone().keep_looking());
         if watches {
             // Another program can change what a proof rests on, such as `git checkout`.
-            let globs = ["**/*.{rt,rs,antt,bzl}", "**/{BUILD,BUILD.bazel,MODULE.bazel,.bazelrc}"];
+            let globs = ["**/*.{rt,rs,antt,bzl}", "**/{BUILD,BUILD.bazel,MODULE.bazel,.bazelrc,Rattle.json,Cargo.toml,Cargo.lock}"];
             let watchers = globs.map(|g| FileSystemWatcher { glob_pattern: GlobPattern::String(g.into()), kind: None }).to_vec();
             let options = serde_json::to_value(DidChangeWatchedFilesRegistrationOptions { watchers }).ok();
             let wanted = Registration { id: "rattle-files".into(), method: "workspace/didChangeWatchedFiles".into(), register_options: options };
@@ -558,7 +558,9 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
+    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        let changed: Vec<_> = params.changes.iter().filter_map(|c| path_of(&c.uri)).collect();
+        self.invalidate_foundation(&changed).await;
         self.retell(None).await;
     }
 
@@ -613,7 +615,9 @@ impl LanguageServer for Backend {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let Some(path) = path_of(&params.text_document.uri) else { return };
+        let differs = std::fs::read_to_string(&path).ok().as_ref() != Some(&params.text_document.text);
         self.state.lock().unwrap().docs.insert(path.clone(), params.text_document.text);
+        if differs { self.invalidate_foundation(std::slice::from_ref(&path)).await; }
         self.lint_file(&path).await;
         self.schedule_check(&path);
         self.retell(Some(&path)).await;
@@ -623,6 +627,7 @@ impl LanguageServer for Backend {
         let Some(path) = path_of(&params.text_document.uri) else { return };
         if let Some(change) = params.content_changes.into_iter().last() {
             self.state.lock().unwrap().docs.insert(path.clone(), change.text);
+            self.invalidate_foundation(std::slice::from_ref(&path)).await;
         }
         self.lint_file(&path).await;
         self.schedule_check(&path);
@@ -635,6 +640,7 @@ impl LanguageServer for Backend {
             self.prove(&path, Ask::All, false).await;
         } else {
             // No new proof, so what the edit took away from the last one has to go.
+            self.invalidate_foundation(std::slice::from_ref(&path)).await;
             self.retell(None).await;
         }
     }

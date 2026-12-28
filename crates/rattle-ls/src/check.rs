@@ -287,6 +287,51 @@ impl Backend {
         self.refresh_lenses();
     }
 
+    /// Foundation gives no per-declaration dependency record. Withdraw the whole project's
+    /// previous outcome on an observed change rather than attempting to remap old diagnostics.
+    /// Abort a running check too: even an edit that is undone could change what it read.
+    pub async fn invalidate_foundation(&self, changed: &[PathBuf]) {
+        let (keys, files) = {
+            let mut st = self.state.lock().unwrap();
+            if st.config.proof_mode != Mode::Foundation { return; }
+            let mut keys = Vec::new();
+            let mut files = HashSet::new();
+            let roots: Vec<PathBuf> = st.packages.keys().filter(|root| changed.iter().any(|f| f.starts_with(root))).cloned().collect();
+            for root in roots {
+                let key = (root.clone(), format!("foundation:{}", root.display()));
+                let running = st.packages.get(&root).is_some_and(|ps| ps.running.is_some());
+                let prior = st.crates.get(&key).and_then(|cs| cs.outcome.as_ref()).is_some_and(|o| o.state != "changed");
+                if !running && !prior { continue; }
+                let ps = st.packages.get_mut(&root).unwrap();
+                ps.generation += 1;
+                ps.stop();
+                let generation = ps.generation;
+                let cs = st.crates.entry(key.clone()).or_default();
+                files.extend(cs.files());
+                cs.results = Results::default();
+                cs.proof_diags.clear();
+                cs.foundation_views = Some(Vec::new());
+                cs.name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                cs.outcome = Some(Outcome { mode: "foundation".into(), state: "changed".into(), ..Default::default() });
+                keys.push((key, generation));
+            }
+            (keys, files)
+        };
+        if keys.is_empty() { return; }
+        self.publish(files).await;
+        for (key, generation) in keys {
+            self.send_goals(&key).await;
+            let still_changed = {
+                let st = self.state.lock().unwrap();
+                st.packages.get(&key.0).is_some_and(|ps| ps.generation == generation)
+            };
+            if still_changed {
+                self.status("changed", &key.1, "The Foundation project has changed since its last check. Save or check the project again.".into(), 0, 0, 0.0).await;
+            }
+        }
+        self.refresh_lenses();
+    }
+
     /// Switching proof backends must remove the previous backend's diagnostics and claims.
     pub async fn reset_proof_backend(&self) {
         let (keys, files) = {
