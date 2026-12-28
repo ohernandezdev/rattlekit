@@ -12,7 +12,7 @@ import { EXPECTED, inspect } from "./binaries.mjs";
 
 const vsix = process.argv[2];
 if (!vsix) throw new Error("usage: check-vsix.mjs FILE.vsix");
-const files = execFileSync("unzip", ["-Z1", vsix], { encoding: "utf8" }).split("\n").filter(Boolean);
+const files = execFileSync("unzip", ["-Z1", vsix], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
 const pkg = JSON.parse(execFileSync("unzip", ["-p", vsix, "extension/package.json"], { encoding: "utf8" }));
 const problems = [];
 const need = (ok, msg) => ok || problems.push(msg);
@@ -55,7 +55,7 @@ if (files.includes(server) && target in EXPECTED) {
   for (const p of program.problems) problems.push(`${server}: ${p}`);
   about = [program.format, program.arch, program.minimum && `macOS ${program.minimum}+`, program.libraries.length ? program.libraries.map((l) => path.basename(l)).join(" ") : "static"].filter(Boolean).join(", ");
   if (format !== "pe") {
-    const mode = execFileSync("unzip", ["-Z", "-s", vsix, server], { encoding: "utf8" }).split("\n").find((l) => l.endsWith(server)) ?? "";
+    const mode = execFileSync("unzip", ["-Z", "-s", vsix, server], { encoding: "utf8" }).split(/\r?\n/).find((l) => l.endsWith(server)) ?? "";
     need(/^-rwx/.test(mode), `${server} has no mode to run`);
   }
 }

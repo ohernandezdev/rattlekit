@@ -1,0 +1,75 @@
+name: Native Windows artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/**']
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-artifacts.yml'
+      - 'scripts/ci/build-windows.ps1'
+      - 'scripts/ci/package-windows.py'
+      - 'scripts/ci/test_package_windows.py'
+      - 'scripts/ci/native-editing-smoke.py'
+      - 'scripts/ci/foundation-preview4-smoke.py'
+      - 'scripts/binaries.mjs'
+      - 'scripts/check-vsix.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  native-windows:
+    name: Windows ${{ matrix.arch }} native
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+    timeout-minutes: 40
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      # Preserve exact release source bytes across OSes (in particular licenses).
+      - name: Configure line endings on ephemeral runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.24.0'
+          architecture: ${{ matrix.arch }}
+      - name: Check packaging prerequisites and helpers
+        shell: pwsh
+        run: |
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import sys; assert sys.version_info >= (3,12), sys.version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/ci/test_package_windows.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test and build with preinstalled MSVC
+        shell: pwsh
+        run: ./scripts/ci/build-windows.ps1 -Architecture '${{ matrix.arch }}'
+      - name: Validate, package and smoke-test actual executables
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:GITHUB_WORKSPACE 'target/windows-release-${{ matrix.arch }}/${{ matrix.target }}/release'
+          $out = Join-Path $env:RUNNER_TEMP 'windows-artifacts-${{ matrix.arch }}'
+          python scripts/ci/package-windows.py --target '${{ matrix.target }}' --bin-dir "$bin" --output "$out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rattlekit-windows-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-artifacts-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
