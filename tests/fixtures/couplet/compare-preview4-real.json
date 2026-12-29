@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "version": "0.8.0",
+  "exit_code": 1,
+  "crates": [
+    {
+      "crate": "bigger_weak",
+      "functions": [
+        {
+          "function": "bigger",
+          "asks": "same",
+          "promises": "less",
+          "promises_example": {
+            "inputs": {
+              "x": 3,
+              "y": 9
+            },
+            "result": 10
+          },
+          "marks": "same",
+          "change": "weaker",
+          "detail": "promises less: at x = 3, y = 9 it may now return 10, and before it couldn't"
+        }
+      ],
+      "compared_with": "bigger_fixed",
+      "checker": "cargo-rattle 0.1.0-preview.4+9e57822798fe, the Rattle Foundation's build of a modified copy of Rattle"
+    }
+  ]
+}

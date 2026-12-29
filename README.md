@@ -232,6 +232,8 @@ the server is doing; and the request `rattle/prove` takes `{ uri }`, `{ uri, pos
 
 ## rattle-lint
 
+For optional historical contract-strength and regression reports from Couplet, see the [saved report import guide](docs/couplet-import.md). This reads JSON only and does not run Couplet.
+
 A linter whose rules read Rattle's own structures: the compiler's report of open goals, the
 contracts in `.rt` files, the `rattle_*` rules in BUILD files. Most come from Rattle's
 [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md),

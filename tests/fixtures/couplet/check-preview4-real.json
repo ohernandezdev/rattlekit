@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "version": "0.8.0",
+  "exit_code": 1,
+  "crates": [
+    {
+      "crate": "bigger_weak",
+      "target": "bigger_weak",
+      "functions": [
+        {
+          "function": "bigger",
+          "contract": "requires: Unit {𝓁}\nensures: Lift {0, 𝓁} (in_x ≤ res_r × in_y ≤ res_r)",
+          "hash": "full2-690a033094ebb23694c757c996b47f94",
+          "verdict": "loose",
+          "strategy": "omega counterexample, confirmed by grind",
+          "counterexample": {
+            "inputs": {
+              "x": 0,
+              "y": 0
+            },
+            "r": 1,
+            "s": 0
+          },
+          "existence": "total and verified; not refuted at sample inputs",
+          "strategies": {
+            "omega": "not proved",
+            "split ⊎ + omega": "no ⊎ to split",
+            "grind": "not proved"
+          },
+          "witness": {
+            "1": "accepted",
+            "0": "accepted"
+          },
+          "name": "COUPLET",
+          "detail": "x=0 y=0 → both 1 and 0 pass; Rattle verified bodies returning 1 and 0"
+        }
+      ],
+      "unread_public": 0,
+      "final_build": "passed",
+      "seconds": 36,
+      "checker": "cargo-rattle 0.1.0-preview.4+9e57822798fe, the Rattle Foundation's build of a modified copy of Rattle"
+    },
+    {
+      "crate": "bigger_fixed",
+      "target": "bigger_fixed",
+      "functions": [
+        {
+          "function": "bigger",
+          "contract": "requires: Unit {𝓁}\nensures: Lift {0, 𝓁} (in_x ≤ res_r × in_y ≤ res_r × (Path ℕ res_r in_x ⊎ Path ℕ res_r in_y))",
+          "hash": "full2-1193104d4edbc17d0856b33b637ef8c3",
+          "verdict": "tight",
+          "strategy": "omega",
+          "answer": {
+            "inputs": {
+              "x": 0,
+              "y": 0
+            },
+            "result": 0
+          },
+          "existence": "total and verified; a result exists for every allowed input",
+          "strategies": {
+            "omega": "proved",
+            "split ⊎ + omega": "proved",
+            "grind": "proved"
+          },
+          "name": "ONE-LINER",
+          "detail": "proved by omega"
+        }
+      ],
+      "unread_public": 0,
+      "final_build": "passed",
+      "seconds": 18,
+      "checker": "cargo-rattle 0.1.0-preview.4+9e57822798fe, the Rattle Foundation's build of a modified copy of Rattle"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "version": "0.8.0",
+  "exit_code": 1,
+  "crates": [
+    {
+      "crate": "synthetic/new",
+      "compared_with": "synthetic previous tag",
+      "checker": "synthetic checker (no real compiler run)",
+      "unread_public": 1,
+      "exports_changed": true,
+      "functions": [
+        {
+          "function": "weak",
+          "change": "weaker",
+          "detail": "promises less",
+          "promises": "less",
+          "promises_example": {
+            "inputs": {
+              "x": 3
+            },
+            "result": 10
+          },
+          "asks": "same",
+          "marks": "same"
+        },
+        {
+          "function": "removed",
+          "change": "gone",
+          "why": "module is private now",
+          "detail": "may remain via pub use"
+        },
+        {
+          "function": "type_changed",
+          "change": "retyped",
+          "detail": "signature changed"
+        },
+        {
+          "function": "unsettled",
+          "change": "unknown",
+          "why": "cannot decide",
+          "detail": "not settled"
+        },
+        {
+          "function": "strong",
+          "change": "stronger",
+          "detail": "more is promised",
+          "marks": "more",
+          "marks_why": "it always returns now"
+        },
+        {
+          "function": "safe",
+          "change": "safe",
+          "detail": "no old caller breaks",
+          "asks": "no more",
+          "promises": "no less",
+          "marks": "same"
+        },
+        {
+          "function": "same",
+          "change": "same",
+          "detail": "no file outside proofs/ changed",
+          "how": "no file outside proofs/ changed"
+        },
+        {
+          "function": "new",
+          "change": "new",
+          "detail": ""
+        },
+        {
+          "function": "bare",
+          "change": "bare",
+          "detail": "neither version has a contract"
+        }
+      ]
+    }
+  ]
+}

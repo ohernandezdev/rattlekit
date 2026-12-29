@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "version": "0.8.0",
+  "exit_code": 2,
+  "crates": [
+    {
+      "crate": "synthetic/project",
+      "target": "example",
+      "checker": "synthetic checker identity (no real compiler run)",
+      "seconds": 3,
+      "unread_public": 0,
+      "final_build": "passed",
+      "functions": [
+        {
+          "function": "uniqueness::maximum",
+          "verdict": "tight",
+          "name": "ONE-LINER",
+          "detail": "at most one result satisfies the contract",
+          "existence": "a result confirmed at every allowed input tried, other inputs weren't checked",
+          "strategy": "synthetic uniqueness lemma"
+        },
+        {
+          "function": "weak::maximum",
+          "verdict": "loose",
+          "name": "COUPLET",
+          "detail": "x=340282366920938463463374607431768211455 → both 1 and 0 pass",
+          "counterexample": {
+            "inputs": {
+              "x": 340282366920938463463374607431768211455
+            },
+            "r": 1,
+            "s": 0
+          },
+          "strategy": "synthetic confirmed pair",
+          "existence": "not refuted at sample inputs"
+        },
+        {
+          "function": "choose",
+          "verdict": "accepted",
+          "name": "FREE VERSE",
+          "why": "multiple acceptable results by design",
+          "detail": "x=true → both 0 and 1 pass",
+          "counterexample": {
+            "inputs": {
+              "x": "true"
+            },
+            "r": 0,
+            "s": 1
+          },
+          "strategy": "synthetic confirmed pair",
+          "existence": "not refuted at sample inputs"
+        },
+        {
+          "function": "revised",
+          "verdict": "changed",
+          "name": "REVISED",
+          "why": "contract hash changed",
+          "detail": "a=0 → both after-call states pass",
+          "changes": [
+            "a"
+          ],
+          "counterexample": {
+            "inputs": {
+              "a": 0
+            },
+            "r": {
+              "a": 1,
+              "result": {
+                "Some": [
+                  2
+                ]
+              }
+            },
+            "s": {
+              "a": 0,
+              "result": {
+                "None": []
+              }
+            }
+          },
+          "strategy": "synthetic confirmed pair",
+          "existence": "not refuted at sample inputs"
+        },
+        {
+          "function": "cannot",
+          "verdict": "impossible",
+          "name": "WRITER'S BLOCK",
+          "strategy": "example",
+          "why": "no answer at an allowed input",
+          "detail": "no answer at x=0",
+          "example": {
+            "x": 0
+          }
+        }
+      ]
+    }
+  ],
+  "future_field": "allowed extension"
+}
