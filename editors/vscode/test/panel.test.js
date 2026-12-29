@@ -132,18 +132,34 @@ test("finds programs with no shell, on each system", () => {
   try {
     fs.writeFileSync(path.join(dir, "tool"), "", { mode: 0o755 });
     fs.writeFileSync(path.join(dir, "plain"), "", { mode: 0o644 });
-    assert.equal(onPath("tool", { PATH: `/nowhere:${dir}` }, "linux"), path.join(dir, "tool"));
-    assert.equal(onPath("plain", { PATH: dir }, "darwin"), undefined);
-    assert.equal(onPath("absent", { PATH: dir }, "linux"), undefined);
-    assert.equal(onPath("tool", {}, "win32"), undefined);
-    // The bundled server, also when an unpacker dropped its mode.
-    assert.equal(bundledServer(dir, "linux"), undefined);
+    const windows = process.platform === "win32";
+    // Test the filesystem of the actual platform. Simulating a Unix path on a
+    // Windows filesystem splits the drive letter at ':' and cannot test X_OK.
+    if (windows) {
+      const exe = path.join(dir, "tool.exe");
+      const cmd = path.join(dir, "tool.cmd");
+      fs.writeFileSync(cmd, "");
+      assert.equal(onPath("tool", { Path: path.join(dir, "absent") + path.delimiter + dir }), cmd);
+      fs.writeFileSync(exe, "");
+      assert.equal(onPath("tool", { PATH: path.join(dir, "absent") + path.delimiter + dir }), exe);
+      assert.equal(onPath("plain", { PATH: dir }), path.join(dir, "plain"));
+    } else {
+      for (const platform of ["linux", "darwin"]) {
+        assert.equal(onPath("tool", { PATH: `/nowhere:${dir}` }, platform), path.join(dir, "tool"));
+        assert.equal(onPath("plain", { PATH: dir }, platform), undefined);
+      }
+    }
+    assert.equal(onPath("absent", { PATH: dir }), undefined);
+    assert.equal(onPath("tool", {}), undefined);
+    // The bundled executable for this platform, including Unix unpackers
+    // that dropped its mode. Windows doesn't implement POSIX execute bits.
+    assert.equal(bundledServer(dir), undefined);
     fs.mkdirSync(path.join(dir, "server"));
-    const server = path.join(dir, "server", "rattle-ls");
+    const server = path.join(dir, "server", windows ? "rattle-ls.exe" : "rattle-ls");
     fs.writeFileSync(server, "", { mode: 0o644 });
-    assert.equal(bundledServer(dir, "darwin"), server);
-    assert.equal(fs.statSync(server).mode & 0o111, 0o111);
-    assert.equal(bundledServer(dir, "win32"), undefined);
+    assert.equal(bundledServer(dir), server);
+    if (!windows) assert.equal(fs.statSync(server).mode & 0o111, 0o111);
+    assert.equal(bundledServer(dir, windows ? "linux" : "win32"), undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -58,7 +58,7 @@ impl Shop {
         std::fs::write(dir.join("specs/Lib.antt"), "from Prim.Native.Nat use ℕ\npub from Prices use *\n\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = x\n").unwrap();
         std::fs::write(dir.join("specs/Prices.antt"), "abbrev pub IsFair : ℕ → Type 0\nIsFair x = x < 9\n").unwrap();
         std::fs::write(dir.join("proofs/Lib.antt"), "-- proofs\n").unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = rattlekit_core::project::canonical(&dir);
         Shop { _clean: RemoveOnDrop(dir.clone()), dir }
     }
     fn main(&self) -> PathBuf {
@@ -94,6 +94,24 @@ fn labels(items: &[Value]) -> Vec<&str> {
 
 fn item<'a>(items: &'a [Value], label: &str) -> &'a Value {
     items.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("no {label} in {:?}", labels(items)))
+}
+
+// A legal local filename can contain URI delimiters. Exercise the wire request
+// against the real server, rather than only testing string construction.
+#[test]
+fn editing_with_encoded_file_uris() {
+    let shop = Shop::new("URI # % é");
+    let file = shop.main();
+    let u = uri(&file);
+    let parsed = tower_lsp::lsp_types::Url::parse(&u).unwrap();
+    assert_eq!(parsed.to_file_path().unwrap(), file);
+    assert!(parsed.fragment().is_none());
+    let mut lsp = Lsp::start();
+    lsp.init(&shop.dir);
+    let c = complete_at(&mut lsp, &file, "pub fn sell() -> u32\n    req|", None);
+    assert_eq!(item(&c, "requires")["textEdit"]["newText"], "requires { ${0} }");
+    let symbols = lsp.request("textDocument/documentSymbol", json!({"textDocument": {"uri": u}}));
+    assert!(symbols.as_array().unwrap().iter().any(|s| s["name"] == "Shop"), "{symbols}");
 }
 
 #[test]
