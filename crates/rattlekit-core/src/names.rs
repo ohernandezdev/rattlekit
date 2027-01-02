@@ -38,12 +38,7 @@ fn dashed(text: &str) -> String {
 pub fn impl_target(header: &str) -> Option<String> {
     let head = header.strip_prefix("impl ")?;
     let target = head.rsplit(" for ").next()?.trim();
-    let target = target.trim_start_matches('&').trim_start_matches("mut ").trim_start();
-    if target.starts_with('[') {
-        return Some("[".into());
-    }
-    let path: String = target.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | ':')).collect();
-    path.rsplit("::").next().filter(|s| !s.is_empty()).map(|s| s.to_string())
+    crate::signature::type_name(target)
 }
 
 /// Every function of a file that has a name in the compiler's sense, in order.
@@ -152,6 +147,8 @@ mod tests {
         assert_eq!(impl_target("impl Vec<T, A>").as_deref(), Some("Vec"));
         assert_eq!(impl_target("impl ExactSizeIterator for Box<I, A>").as_deref(), Some("Box"));
         assert_eq!(impl_target("impl crate::Account").as_deref(), Some("Account"));
+        assert_eq!(impl_target("impl IntoIterator for &'a BoxSlice<T>").as_deref(), Some("BoxSlice"));
+        assert_eq!(impl_target("impl ToTarget for &'src mut crate::Account").as_deref(), Some("Account"));
         assert_eq!(impl_target("impl [T]").as_deref(), Some("["));
     }
 }
